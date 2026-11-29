@@ -69,11 +69,14 @@ export function MiiMovesetHelperDialog({
               })}
         </DialogDescription>
 
-        <div className="mt-4 grid grid-cols-4 gap-2">
+        <div className="mt-4 flex gap-2">
           {MII_MOVESET_SLOTS.map((slot, index) => {
             const digit = value[index];
             return (
-              <div key={slot} className="rounded-lg border border-border bg-muted/30 px-2 py-2 text-center">
+              <div
+                key={slot}
+                className="min-w-0 flex-1 rounded-lg border border-border bg-muted/30 px-2 py-2 text-center"
+              >
                 <div className="text-[11px] font-medium text-muted-foreground">{slotLabel(slot, lang).short}</div>
                 <div className="mt-0.5 text-lg font-semibold tabular-nums">{isDigit(digit) ? digit : "–"}</div>
               </div>
