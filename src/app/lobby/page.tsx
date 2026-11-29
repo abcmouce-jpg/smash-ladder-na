@@ -28,6 +28,7 @@ import {
 } from "@/lib/lobby";
 import { PushNudgeBanner } from "@/components/push-nudge-banner";
 import { SupporterBanner } from "@/components/supporter-banner";
+import { MovesetInfoButton } from "@/components/moveset-info-button";
 import { getSupporterCount } from "@/lib/public-stats";
 import { getAccountRestriction } from "@/lib/account";
 import {
@@ -73,7 +74,13 @@ import {
   effectiveMaxRatingGap,
 } from "@/lib/match-compat";
 import { formatInterval } from "@/lib/duration";
-import { SMASH_CHARACTERS, characterLabel, characterPickLabel, type SmashCharacter } from "@/lib/characters";
+import {
+  SMASH_CHARACTERS,
+  characterLabel,
+  characterPickLabel,
+  isMiiCharacter,
+  type SmashCharacter,
+} from "@/lib/characters";
 import { cn } from "@/lib/utils";
 import { PageHeading } from "@/components/page-heading";
 import { Button } from "@/components/ui/button";
@@ -2707,6 +2714,9 @@ async function CharacterPickSection({
             <span className="font-medium text-foreground">
               <CharacterIcon name={opponentCharacter} size={16} className="mr-1 inline align-[-0.25em]" />
               {pickedCharacterLabel(opponentCharacter, opponentMoveset, lang)}
+              {isMiiCharacter(opponentCharacter) && opponentMoveset && (
+                <MovesetInfoButton character={opponentCharacter} moveset={opponentMoveset} lang={lang} />
+              )}
             </span>
           </>
         </p>
@@ -2806,6 +2816,9 @@ async function CharacterPickSection({
             <span className="font-medium text-foreground">
               <CharacterIcon name={opponentCharacter} size={16} className="mr-1 inline align-[-0.25em]" />
               {pickedCharacterLabel(opponentCharacter, opponentMoveset, lang)}
+              {isMiiCharacter(opponentCharacter) && opponentMoveset && (
+                <MovesetInfoButton character={opponentCharacter} moveset={opponentMoveset} lang={lang} />
+              )}
             </span>
             {tr(lang, {
               en: ". Pick your character.",

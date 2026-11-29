@@ -20,13 +20,16 @@ export function MiiMovesetHelperDialog({
   value,
   onSelect,
   onClose,
+  readOnly = false,
   lang,
 }: {
   open: boolean;
   character: string;
   value: string;
-  onSelect: (slotIndex: number, digit: number) => void;
+  onSelect?: (slotIndex: number, digit: number) => void;
   onClose: () => void;
+  /** Renders the same table as a read-only view of an opponent's picks. */
+  readOnly?: boolean;
   lang: Lang;
 }) {
   const moveset = movesetFor(character);
@@ -44,16 +47,26 @@ export function MiiMovesetHelperDialog({
     >
       <DialogContent className="max-w-2xl">
         <DialogTitle>
-          {tr(lang, {
-            en: `${character} moveset helper`,
-            es: `Ayuda de moveset de ${character}`,
-          })}
+          {readOnly
+            ? tr(lang, {
+                en: `${character} moveset`,
+                es: `Moveset de ${character}`,
+              })
+            : tr(lang, {
+                en: `${character} moveset helper`,
+                es: `Ayuda de moveset de ${character}`,
+              })}
         </DialogTitle>
         <DialogDescription className="mt-1">
-          {tr(lang, {
-            en: "Pick one move per slot. The code reads in slot order: neutral, side, up, down.",
-            es: "Elige un movimiento por ranura. El código se lee en orden: neutral, lateral, ascendente, descendente.",
-          })}
+          {readOnly
+            ? tr(lang, {
+                en: "Your opponent's selected specials are highlighted.",
+                es: "Los especiales seleccionados por tu rival están resaltados.",
+              })
+            : tr(lang, {
+                en: "Pick one move per slot. The code reads in slot order: neutral, side, up, down.",
+                es: "Elige un movimiento por ranura. El código se lee en orden: neutral, lateral, ascendente, descendente.",
+              })}
         </DialogDescription>
 
         <div className="mt-4 grid grid-cols-4 gap-2">
@@ -96,27 +109,40 @@ export function MiiMovesetHelperDialog({
                     {moveset[slot].map((move, moveIndex) => {
                       const digit = moveIndex + 1;
                       const isSelected = selected === String(digit);
-                      return (
-                        <td key={move} className="border-b border-border p-1 align-top">
-                          <button
-                            type="button"
-                            onClick={() => onSelect(slotIndex, digit)}
-                            aria-pressed={isSelected}
-                            className={`flex h-full w-full cursor-pointer items-start gap-1.5 rounded-md px-2 py-1.5 text-left text-sm outline-none transition-colors hover:bg-muted focus-visible:bg-muted ${
-                              isSelected ? "bg-primary/10 font-medium text-primary" : "text-foreground"
+                      const cell = (
+                        <>
+                          <span
+                            className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold ${
+                              isSelected
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-border text-muted-foreground"
                             }`}
                           >
-                            <span
-                              className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold ${
-                                isSelected
-                                  ? "border-primary bg-primary text-primary-foreground"
-                                  : "border-border text-muted-foreground"
-                              }`}
+                            {isSelected ? <Check className="size-2.5" /> : digit}
+                          </span>
+                          <span className="min-w-0">{move}</span>
+                          {readOnly && isSelected && (
+                            <span className="sr-only">{tr(lang, { en: "selected", es: "seleccionado" })}</span>
+                          )}
+                        </>
+                      );
+                      const cellClass = `flex h-full w-full items-start gap-1.5 rounded-md px-2 py-1.5 text-left text-sm ${
+                        isSelected ? "bg-primary/10 font-medium text-primary" : "text-foreground"
+                      }`;
+                      return (
+                        <td key={move} className="border-b border-border p-1 align-top">
+                          {readOnly || !onSelect ? (
+                            <div className={cellClass}>{cell}</div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onSelect(slotIndex, digit)}
+                              aria-pressed={isSelected}
+                              className={`${cellClass} cursor-pointer outline-none transition-colors hover:bg-muted focus-visible:bg-muted`}
                             >
-                              {isSelected ? <Check className="size-2.5" /> : digit}
-                            </span>
-                            <span className="min-w-0">{move}</span>
-                          </button>
+                              {cell}
+                            </button>
+                          )}
                         </td>
                       );
                     })}
@@ -129,7 +155,7 @@ export function MiiMovesetHelperDialog({
 
         <div className="mt-4 flex justify-end">
           <Button type="button" size="sm" onClick={onClose}>
-            {tr(lang, { en: "Done", es: "Listo" })}
+            {readOnly ? tr(lang, { en: "Close", es: "Cerrar" }) : tr(lang, { en: "Done", es: "Listo" })}
           </Button>
         </div>
       </DialogContent>
