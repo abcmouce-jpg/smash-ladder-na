@@ -305,12 +305,22 @@ export interface MatchHistoryGame {
   gameNumber: number;
   /** The querying player's character this game, if one was locked in. */
   character: string | null;
+  /** The Mii moveset code for the querying player's character, when applicable. */
+  moveset: string | null;
   /** The opponent's character this game, if one was locked in. */
   opponentCharacter: string | null;
+  /** The Mii moveset code for the opponent's character, when applicable. */
+  opponentMoveset: string | null;
   /** The stage the game was played on, once picked. */
   stage: string | null;
   /** Whether the querying player won. null = no decided winner. */
   won: boolean | null;
+}
+
+/** A distinct character this player used in a set, with its Mii code if any. */
+export interface MatchHistoryCharacter {
+  character: string;
+  moveset: string | null;
 }
 
 export interface MatchHistoryEntryData {
@@ -331,8 +341,8 @@ export interface MatchHistoryEntryData {
    */
   ratingRevealed?: boolean;
   score: { wins: number; losses: number };
-  characters: string[];
-  opponentCharacters: string[];
+  characters: MatchHistoryCharacter[];
+  opponentCharacters: MatchHistoryCharacter[];
   games: MatchHistoryGame[];
   /**
    * Twitch replays captured for this set, if any. Empty by default — it's only
@@ -383,8 +393,10 @@ export async function getPlayerMatchHistory(
       gameNumber: true,
       actorAId: true,
       actorACharacter: true,
+      actorAMoveset: true,
       actorBId: true,
       actorBCharacter: true,
+      actorBMoveset: true,
       finalStage: true,
       winnerId: true,
     },
@@ -415,12 +427,14 @@ export async function getPlayerMatchHistory(
     const matchGames = gamesByMatch.get(match.id) ?? [];
     let gamesWon = 0;
     let gamesLost = 0;
-    const characters: string[] = [];
-    const opponentCharacters: string[] = [];
+    const characters: MatchHistoryCharacter[] = [];
+    const opponentCharacters: MatchHistoryCharacter[] = [];
     const games: MatchHistoryGame[] = [];
     for (const g of matchGames) {
       const character = g.actorAId === userId ? g.actorACharacter : g.actorBCharacter;
+      const moveset = g.actorAId === userId ? g.actorAMoveset : g.actorBMoveset;
       const opponentCharacter = g.actorAId === userId ? g.actorBCharacter : g.actorACharacter;
+      const opponentMoveset = g.actorAId === userId ? g.actorBMoveset : g.actorAMoveset;
       // Games with no decided winner (disputed/void) don't count toward the
       // score or the aggregated character list — same rule the score test
       // enforces — but they're still listed in the per-game details so a
@@ -428,15 +442,22 @@ export async function getPlayerMatchHistory(
       if (g.winnerId !== null) {
         if (g.winnerId === userId) gamesWon++;
         else gamesLost++;
-        if (character && !characters.includes(character)) characters.push(character);
-        if (opponentCharacter && !opponentCharacters.includes(opponentCharacter)) {
-          opponentCharacters.push(opponentCharacter);
+        if (character && !characters.some((pick) => pick.character === character && pick.moveset === moveset)) {
+          characters.push({ character, moveset });
+        }
+        if (
+          opponentCharacter &&
+          !opponentCharacters.some((pick) => pick.character === opponentCharacter && pick.moveset === opponentMoveset)
+        ) {
+          opponentCharacters.push({ character: opponentCharacter, moveset: opponentMoveset });
         }
       }
       games.push({
         gameNumber: g.gameNumber,
         character,
+        moveset,
         opponentCharacter,
+        opponentMoveset,
         stage: g.finalStage,
         won: g.winnerId === null ? null : g.winnerId === userId,
       });

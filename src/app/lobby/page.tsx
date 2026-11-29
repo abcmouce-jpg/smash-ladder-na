@@ -50,6 +50,7 @@ import {
   lastSameBans,
   lastUsedCharacter,
   lastUsedMoveset,
+  lastMovesetsByCharacter,
   secondsUntil,
 } from "@/lib/match-games";
 import { STRIKING_STAGES, stageImagePath, stageLabel, GAME_ONE_STAGES, COUNTERPICK_STAGES } from "@/lib/stages";
@@ -72,7 +73,7 @@ import {
   effectiveMaxRatingGap,
 } from "@/lib/match-compat";
 import { formatInterval } from "@/lib/duration";
-import { SMASH_CHARACTERS, characterLabel, type SmashCharacter } from "@/lib/characters";
+import { SMASH_CHARACTERS, characterLabel, characterPickLabel, type SmashCharacter } from "@/lib/characters";
 import { cn } from "@/lib/utils";
 import { PageHeading } from "@/components/page-heading";
 import { Button } from "@/components/ui/button";
@@ -2172,6 +2173,9 @@ function GameSection({
   // so this fallback is effectively game-1-only.
   const defaultCharacter = lastUsedCharacter(games, userId) ?? myTopCharacters[0] ?? null;
   const defaultMoveset = lastUsedMoveset(games, userId) ?? "";
+  // Per-Mii code history for this player, so re-picking a Mii they used
+  // earlier in the match defaults to the moveset they used for that Mii.
+  const miiMovesets = lastMovesetsByCharacter(games, userId);
   const characterSection = (
     <CharacterPickSection
       userId={userId}
@@ -2181,6 +2185,7 @@ function GameSection({
       isPracticing={isPracticing}
       defaultCharacter={defaultCharacter}
       defaultMoveset={defaultMoveset}
+      miiMovesets={miiMovesets}
       topCharacters={myTopCharacters}
       lang={lang}
     />
@@ -2593,8 +2598,7 @@ function StageProposalSection({
 // A pick as it reads back to the player: the fighter's name in their own
 // language, plus the Mii moveset digits when there are any.
 function pickedCharacterLabel(character: string, moveset: string | null, lang: Lang) {
-  const name = characterLabel(character as SmashCharacter, lang);
-  return moveset ? `${name} (${moveset})` : name;
+  return characterPickLabel(characterLabel(character as SmashCharacter, lang), moveset);
 }
 
 async function CharacterPickSection({
@@ -2605,6 +2609,7 @@ async function CharacterPickSection({
   isPracticing,
   defaultCharacter,
   defaultMoveset,
+  miiMovesets,
   topCharacters,
   lang,
 }: {
@@ -2624,6 +2629,7 @@ async function CharacterPickSection({
   opponentName: string;
   defaultCharacter: string | null;
   defaultMoveset: string;
+  miiMovesets: Record<string, string>;
   topCharacters: string[];
   isPracticing: boolean;
   lang: Lang;
@@ -2843,6 +2849,7 @@ async function CharacterPickSection({
         key={game.gameNumber}
         defaultCharacter={defaultCharacter}
         defaultMoveset={defaultMoveset}
+        miiMovesets={miiMovesets}
         topCharacters={topCharacters}
         action={pickCharacter.bind(null, matchId, game.gameNumber)}
         lang={lang}

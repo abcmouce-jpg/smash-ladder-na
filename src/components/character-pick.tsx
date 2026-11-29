@@ -23,12 +23,14 @@ import { tr } from "@/lib/lang";
 export function CharacterPickForm({
   defaultCharacter,
   defaultMoveset,
+  miiMovesets,
   topCharacters,
   action,
   lang,
 }: {
   defaultCharacter: string | null;
   defaultMoveset: string;
+  miiMovesets: Record<string, string>;
   topCharacters: string[];
   action: (formData: FormData) => void | Promise<void>;
   lang: Lang;
@@ -44,6 +46,10 @@ export function CharacterPickForm({
   const [character, setCharacter] = useState(miiWithoutMoveset ? "" : (defaultCharacter ?? ""));
   const [moveset, setMoveset] = useState(miiWithoutMoveset ? "" : defaultMoveset);
   const [pendingCharacter, setPendingCharacter] = useState<string | null>(null);
+  // Seeded from the match history, then kept current with this form's own
+  // confirms so switching away from a Mii and back doesn't forget the code
+  // picked moments ago.
+  const [movesetByMii, setMovesetByMii] = useState<Record<string, string>>(miiMovesets);
 
   function attemptSelect(next: string) {
     if (isMiiCharacter(next)) {
@@ -58,6 +64,7 @@ export function CharacterPickForm({
     if (pendingCharacter) {
       setCharacter(pendingCharacter);
       setMoveset(value);
+      setMovesetByMii((previous) => ({ ...previous, [pendingCharacter]: value }));
     }
     setPendingCharacter(null);
   }
@@ -67,6 +74,13 @@ export function CharacterPickForm({
   }
 
   const canSubmit = character !== "" && (!isMiiCharacter(character) || moveset !== "");
+
+  // Re-picking the Mii that's already selected keeps whatever code is in the
+  // form. Picking a different Mii seeds from that Mii's own code — this form's
+  // entry if there is one, otherwise their most recent code from earlier in the
+  // match — so switching between Miis never carries one moveset over to another.
+  const dialogDefault =
+    pendingCharacter === character ? moveset : ((pendingCharacter ? movesetByMii[pendingCharacter] : undefined) ?? "");
 
   return (
     <div className="mt-3">
@@ -105,7 +119,7 @@ export function CharacterPickForm({
           key={pendingCharacter}
           open
           character={pendingCharacter}
-          defaultValue={moveset || defaultMoveset}
+          defaultValue={dialogDefault}
           onConfirm={handleMovesetConfirm}
           onCancel={handleMovesetCancel}
           lang={lang}
