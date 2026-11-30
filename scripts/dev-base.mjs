@@ -21,6 +21,17 @@ try {
     // environment wins, and the file only fills in what's missing.
     process.env[key] ??= value;
   }
+
+  // `.env` names the base database as DATABASE_URL (pooled) and
+  // DATABASE_URL_UNPOOLED (direct), but the app reads DATABASE_URL_POOLED and
+  // Prisma's config reads DIRECT_URL. Both of those are also defined in
+  // `.env.development`, pointing at localhost, and Next will load that file for
+  // any key this one leaves unset. Without pinning the aliases, `dev:base` talks
+  // to the local database for every query while appearing to use the base one.
+  if (process.env.DATABASE_URL) {
+    process.env.DATABASE_URL_POOLED ??= process.env.DATABASE_URL;
+    process.env.DIRECT_URL ??= process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
+  }
 } catch (error) {
   // No .env is fine — fall back to Next's normal `.env.development` loading.
   if (error.code !== "ENOENT") throw error;

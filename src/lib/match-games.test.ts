@@ -12,6 +12,7 @@ import {
   lastSameBans,
   lastUsedCharacter,
   lastUsedMoveset,
+  lastMovesetsByCharacter,
   tallySetWins,
   GAMES_TO_WIN,
 } from "./match-games";
@@ -485,6 +486,84 @@ describe("lastUsedMoveset", () => {
 
   it("returns null if the player has no games at all", () => {
     expect(lastUsedMoveset([], "p1")).toBeNull();
+  });
+});
+
+describe("lastMovesetsByCharacter", () => {
+  it("keeps the most recent moveset for each Mii the player has used", () => {
+    const games = [
+      {
+        gameNumber: 1,
+        actorAId: "p1",
+        actorBId: "p2",
+        actorACharacter: "Mii Brawler",
+        actorAMoveset: "1221",
+        actorBCharacter: "Fox",
+        actorBMoveset: null,
+      },
+      {
+        gameNumber: 2,
+        actorAId: "p1",
+        actorBId: "p2",
+        actorACharacter: "Mii Gunner",
+        actorAMoveset: "3213",
+        actorBCharacter: "Fox",
+        actorBMoveset: null,
+      },
+      {
+        gameNumber: 3,
+        actorAId: "p1",
+        actorBId: "p2",
+        actorACharacter: "Mii Brawler",
+        actorAMoveset: "1332",
+        actorBCharacter: "Fox",
+        actorBMoveset: null,
+      },
+      {
+        // Not locked in yet — must not wipe game 3's Brawler code.
+        gameNumber: 4,
+        actorAId: "p2",
+        actorBId: "p1",
+        actorACharacter: "Falco",
+        actorAMoveset: null,
+        actorBCharacter: null,
+        actorBMoveset: null,
+      },
+    ];
+
+    expect(lastMovesetsByCharacter(games, "p1")).toEqual({
+      "Mii Brawler": "1332",
+      "Mii Gunner": "3213",
+    });
+  });
+
+  it("ignores games where the player picked a non-Mii", () => {
+    const games = [
+      {
+        gameNumber: 1,
+        actorAId: "p1",
+        actorBId: "p2",
+        actorACharacter: "Mii Swordfighter",
+        actorAMoveset: "2132",
+        actorBCharacter: "Fox",
+        actorBMoveset: null,
+      },
+      {
+        gameNumber: 2,
+        actorAId: "p1",
+        actorBId: "p2",
+        actorACharacter: "Mario",
+        actorAMoveset: null,
+        actorBCharacter: "Fox",
+        actorBMoveset: null,
+      },
+    ];
+
+    expect(lastMovesetsByCharacter(games, "p1")).toEqual({ "Mii Swordfighter": "2132" });
+  });
+
+  it("is empty when the player has no locked-in games", () => {
+    expect(lastMovesetsByCharacter([], "p1")).toEqual({});
   });
 });
 

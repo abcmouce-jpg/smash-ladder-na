@@ -627,6 +627,24 @@ export function lastUsedMoveset(
   return null;
 }
 
+// The most recent moveset this player used for each specific Mii in the match.
+// Keyed by character so re-picking the same Mii in a later game can default to
+// the code they used for *that* Mii, even if they played a different Mii (or a
+// non-Mii) in between. Most recent game wins; non-Mii picks contribute nothing.
+export function lastMovesetsByCharacter(games: CharacterPickGame[], userId: string): Record<string, string> {
+  const sorted = [...games].sort((a, b) => b.gameNumber - a.gameNumber);
+  const movesets: Record<string, string> = {};
+  for (const game of sorted) {
+    if (game.actorAId === userId && game.actorACharacter && game.actorAMoveset) {
+      if (!(game.actorACharacter in movesets)) movesets[game.actorACharacter] = game.actorAMoveset;
+    }
+    if (game.actorBId === userId && game.actorBCharacter && game.actorBMoveset) {
+      if (!(game.actorBCharacter in movesets)) movesets[game.actorBCharacter] = game.actorBMoveset;
+    }
+  }
+  return movesets;
+}
+
 // Mirrors lastUsedCharacter, but for a player's 3-stage actorA strike turn
 // (games 2+, where the previous game's winner strikes 3 from the shared
 // COUNTERPICK_STAGES list) — powers the "Same Bans" shortcut. The
@@ -681,8 +699,8 @@ export async function pickGameCharacter(
   const isMii = isMiiCharacter(character);
   if (isMii && !MOVESET_PATTERN.test(moveset ?? "")) {
     throw new LocalizedError({
-      en: "Moveset must be 4 digits, each 1-4",
-      es: "El moveset debe tener 4 dígitos, cada uno de 1 a 4",
+      en: "Moveset must be 4 digits, each 1-3",
+      es: "El moveset debe tener 4 dígitos, cada uno de 1 a 3",
     });
   }
   const storedMoveset = isMii ? moveset! : null;

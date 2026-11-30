@@ -397,7 +397,7 @@ describe("pickGameCharacter with a Mii moveset", () => {
     if (!game) throw new Error("expected game 1 to exist");
 
     await expect(pickGameCharacter(game.actorAId, match.id, 1, "Mii Gunner")).rejects.toThrow(
-      "Moveset must be 4 digits, each 1-4",
+      "Moveset must be 4 digits, each 1-3",
     );
   });
 
@@ -410,10 +410,10 @@ describe("pickGameCharacter with a Mii moveset", () => {
     if (!game) throw new Error("expected game 1 to exist");
 
     await expect(pickGameCharacter(game.actorAId, match.id, 1, "Mii Gunner", "9999")).rejects.toThrow(
-      "Moveset must be 4 digits, each 1-4",
+      "Moveset must be 4 digits, each 1-3",
     );
     await expect(pickGameCharacter(game.actorAId, match.id, 1, "Mii Gunner", "123")).rejects.toThrow(
-      "Moveset must be 4 digits, each 1-4",
+      "Moveset must be 4 digits, each 1-3",
     );
   });
 

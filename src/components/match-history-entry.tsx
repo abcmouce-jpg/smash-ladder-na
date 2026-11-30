@@ -12,7 +12,8 @@ import { MatchChatLog } from "@/components/match-chat-log";
 import { StreamPlatformIcon } from "@/components/live-streams/platform-icon";
 import { StreamVodEmbed } from "@/components/stream-vod-embed";
 import { cn } from "@/lib/utils";
-import type { MatchHistoryEntryData, MatchStreamSummary } from "@/lib/players";
+import type { MatchHistoryCharacter, MatchHistoryEntryData, MatchStreamSummary } from "@/lib/players";
+import { characterPickLabel } from "@/lib/characters";
 import { formatRating, formatTrackRating } from "@/lib/rating-format";
 import { trackFor } from "@/lib/rating-track";
 import { streamPlatformName, streamVodWatchUrl } from "@/lib/stream-links";
@@ -49,22 +50,24 @@ const MAX_CHARACTERS_SHOWN = 3;
 
 // One side's characters, each as its stock icon plus the fighter's name — at
 // this size the icons alone aren't enough to tell similar-looking fighters
-// apart. Same icon+name pairing the Characters tab uses.
-function CharacterGroup({ names }: { names: string[] }) {
-  if (names.length === 0) {
+// apart. Same icon+name pairing the Characters tab uses. A Mii carries its
+// moveset code in the label ("Mii Brawler (1111)"); the icon still keys off the
+// bare character name.
+function CharacterGroup({ picks }: { picks: MatchHistoryCharacter[] }) {
+  if (picks.length === 0) {
     // Keeps the "vs" from sliding left when this side never locked one in.
     return <span aria-hidden className="size-4 shrink-0" />;
   }
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      {names.slice(0, MAX_CHARACTERS_SHOWN).map((name) => (
-        <span key={name} className="flex min-w-0 items-center gap-1">
-          <CharacterIcon name={name} size={16} />
-          <span className="truncate">{name}</span>
+      {picks.slice(0, MAX_CHARACTERS_SHOWN).map((pick) => (
+        <span key={`${pick.character}|${pick.moveset ?? ""}`} className="flex min-w-0 items-center gap-1">
+          <CharacterIcon name={pick.character} size={16} />
+          <span className="truncate">{characterPickLabel(pick.character, pick.moveset)}</span>
         </span>
       ))}
-      {names.length > MAX_CHARACTERS_SHOWN && (
-        <span className="shrink-0 tabular-nums">+{names.length - MAX_CHARACTERS_SHOWN}</span>
+      {picks.length > MAX_CHARACTERS_SHOWN && (
+        <span className="shrink-0 tabular-nums">+{picks.length - MAX_CHARACTERS_SHOWN}</span>
       )}
     </span>
   );
@@ -73,13 +76,21 @@ function CharacterGroup({ names }: { names: string[] }) {
 // Character line: "your characters vs their characters", icons and names.
 // Wraps rather than clips, so three long-ish names on a narrow phone still
 // read in full instead of pushing the opponent's side out of view.
-function CharactersLine({ mine, theirs, lang = "en" }: { mine: string[]; theirs: string[]; lang?: Lang }) {
+function CharactersLine({
+  mine,
+  theirs,
+  lang = "en",
+}: {
+  mine: MatchHistoryCharacter[];
+  theirs: MatchHistoryCharacter[];
+  lang?: Lang;
+}) {
   if (mine.length === 0 && theirs.length === 0) return null;
   return (
     <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-      <CharacterGroup names={mine} />
+      <CharacterGroup picks={mine} />
       <span className="shrink-0 text-muted-foreground/60">{tr(lang, { en: "vs", es: "contra" })}</span>
-      <CharacterGroup names={theirs} />
+      <CharacterGroup picks={theirs} />
     </span>
   );
 }
@@ -376,7 +387,7 @@ function MatchDetailsModal({
                   <span className="text-xs font-medium text-foreground">{viewedPlayerName}</span>
                   <span className="flex items-center gap-1.5 text-sm">
                     {game.character && <CharacterIcon name={game.character} size={20} />}
-                    {game.character ?? "—"}
+                    {game.character ? characterPickLabel(game.character, game.moveset) : "—"}
                   </span>
                 </div>
                 {/* Winner's side gets a green W, loser's side a red L; no
@@ -399,7 +410,7 @@ function MatchDetailsModal({
                 <div className="flex min-w-0 flex-1 flex-col items-end gap-0.5">
                   <span className="text-xs font-medium text-foreground">{match.opponent.username}</span>
                   <span className="flex items-center gap-1.5 text-sm">
-                    {game.opponentCharacter ?? "—"}
+                    {game.opponentCharacter ? characterPickLabel(game.opponentCharacter, game.opponentMoveset) : "—"}
                     {game.opponentCharacter && <CharacterIcon name={game.opponentCharacter} size={20} />}
                   </span>
                 </div>
