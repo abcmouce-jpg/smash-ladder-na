@@ -18,7 +18,6 @@ import {
   setActiveSeasonAlgorithm,
   RESTART_ROLLOVER_AT,
   isRolloverHeld,
-  HELD_ROLLOVER_NEXT_END_AT,
 } from "@/lib/seasons";
 import { isQueueClosed } from "@/lib/lobby";
 import { createTestUser } from "@/test/factories";
@@ -67,17 +66,17 @@ describe("addMonths", () => {
 });
 
 describe("nextSeasonEndAt", () => {
-  it("pins the next end to 8pm ET on the 25th, two months on", () => {
-    // Season 1's rollover (~3:13pm ET on Sept 25, 2026, EDT) → Nov 25, 2026 at
-    // 8pm EST (UTC-5) == 2026-11-26T01:00:00Z.
-    expect(nextSeasonEndAt(new Date("2026-09-25T19:13:00Z")).toISOString()).toBe("2026-11-26T01:00:00.000Z");
+  it("pins the next end to 8pm ET on the same day-of-month, three months on", () => {
+    // Season 1's rollover (~3:13pm ET on Sept 25, 2026, EDT) → Dec 25, 2026 at
+    // 8pm EST (UTC-5) == 2026-12-26T01:00:00Z.
+    expect(nextSeasonEndAt(new Date("2026-09-25T19:13:00Z")).toISOString()).toBe("2026-12-26T01:00:00.000Z");
   });
 
   it("stays at 8pm ET across the EST/EDT switch", () => {
-    // Nov 25, 2026 (EST) → Jan 25, 2027 at 8pm EST == 2027-01-26T01:00:00Z.
-    expect(nextSeasonEndAt(new Date("2026-11-26T01:00:00Z")).toISOString()).toBe("2027-01-26T01:00:00.000Z");
-    // Jan 25, 2027 (EST) → Mar 25, 2027 at 8pm EDT (UTC-4) == 2027-03-26T00:00:00Z.
-    expect(nextSeasonEndAt(new Date("2027-01-26T01:00:00Z")).toISOString()).toBe("2027-03-26T00:00:00.000Z");
+    // Nov 25, 2026 (EST) → Feb 25, 2027 at 8pm EST == 2027-02-26T01:00:00Z.
+    expect(nextSeasonEndAt(new Date("2026-11-26T01:00:00Z")).toISOString()).toBe("2027-02-26T01:00:00.000Z");
+    // Jan 25, 2027 (EST) → Apr 25, 2027 at 8pm EDT (UTC-4) == 2027-04-26T00:00:00Z.
+    expect(nextSeasonEndAt(new Date("2027-01-26T01:00:00Z")).toISOString()).toBe("2027-04-26T00:00:00.000Z");
   });
 });
 
@@ -436,32 +435,6 @@ describe("endActiveSeasonIfDue", () => {
     expect(active?.name).toBe("Season 2");
   });
 
-  it("gives the rollover the off-season held back the pinned 2.5-month end", async () => {
-    // Production's shape on the restart: Season 1's announced end sits behind
-    // the restart instant, and the tick that finally rolls it over fires past it.
-    const scheduledEndAt = new Date(RESTART_ROLLOVER_AT.getTime() - 5 * 24 * 60 * 60 * 1000);
-    await prisma.season.create({ data: { name: "Season 1", startsAt: before, scheduledEndAt } });
-
-    const result = await endActiveSeasonIfDue(RESTART_ROLLOVER_AT);
-    expect(result).toBe(true);
-
-    const active = await getActiveSeason();
-    expect(active?.scheduledEndAt?.getTime()).toBe(HELD_ROLLOVER_NEXT_END_AT.getTime());
-  });
-
-  it("keeps the standard length for a season that reaches its own end after the restart", async () => {
-    // The pin must not leak into the seasons that follow: this one's announced
-    // end is past the restart instant, so it takes nextSeasonEndAt as usual.
-    const scheduledEndAt = new Date(RESTART_ROLLOVER_AT.getTime() + 30 * 24 * 60 * 60 * 1000);
-    await prisma.season.create({ data: { name: "Season 2", startsAt: RESTART_ROLLOVER_AT, scheduledEndAt } });
-
-    const dueAt = new Date(scheduledEndAt.getTime() + 60_000);
-    await endActiveSeasonIfDue(dueAt);
-
-    const active = await getActiveSeason();
-    expect(active?.scheduledEndAt?.getTime()).toBe(nextSeasonEndAt(dueAt).getTime());
-  });
-
   it('names the season after the preseason "Season 1", not the generic count-based default', async () => {
     const scheduledEndAt = new Date(before.getTime() + 60 * 60 * 1000);
     await prisma.season.create({ data: { name: PRE_SEASON_NAME, startsAt: before, scheduledEndAt } });
@@ -644,7 +617,7 @@ describe("isQueueClosed", () => {
 });
 
 describe("the 2026-12-01 restart, with production's own values", () => {
-  it("rolls Season 1 into a 2.5-month Season 2 on the 8pm ET tick", async () => {
+  it("rolls Season 1 into a 3-month Season 2 on the 8pm ET tick", async () => {
     // Season 1 as it stands in production: announced end 2026-11-26 20:00 ET,
     // unfired because the queue was shut for the off-season the same night.
     await prisma.season.create({
@@ -671,9 +644,9 @@ describe("the 2026-12-01 restart, with production's own values", () => {
     const active = await getActiveSeason();
     expect(active?.name).toBe("Season 2");
     expect(active?.algorithm).toBe(RatingAlgorithm.GLICKO2);
-    // 8pm ET on 2027-02-14, which is 75 days of season rather than the
-    // standard two months' 2027-02-01.
-    expect(active?.scheduledEndAt?.toISOString()).toBe("2027-02-15T01:00:00.000Z");
+    // 8pm ET on 2027-03-01: three months on from the restart (see
+    // SEASON_DURATION_MONTHS), which is also where nextSeasonEndAt lands it.
+    expect(active?.scheduledEndAt?.toISOString()).toBe("2027-03-02T01:00:00.000Z");
   });
 });
 
