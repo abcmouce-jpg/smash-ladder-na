@@ -21,6 +21,7 @@ import { siteOrigin } from "@/lib/site-url";
 import { isNotificationEnabled } from "@/lib/notifications";
 import { DEFAULT_LANG, DISTANCE_MATCHMAKING } from "@/lib/site";
 import { LocalizedError } from "@/lib/localized-error";
+import { getActiveSeason } from "@/lib/seasons";
 
 // isPracticing lives on the join (RatingLobbyEntry), not the user, since
 // it's a per-session choice — avoidPracticeOpponents is the user-level
@@ -108,20 +109,39 @@ async function getRecentMatchPairTimestamps() {
 // being paired against at a match's start).
 export const LOBBY_ENTRY_TTL_MS = 10 * 60 * 1000;
 
-// Off-season switch: with QUEUE_CLOSED=1 set on the deployment, nobody can
-// join the queue and no new match is created — not from a join, the poll
-// retry, the cron sweep, or a rematch. Matches already in progress still
-// finish and report normally. Reopening is unsetting the variable and
-// redeploying.
-export const QUEUE_CLOSED = process.env.QUEUE_CLOSED === "1";
+// Off-season switch: while it holds, nobody can join the queue and no new match
+// is created — not from a join, the poll retry, the cron sweep, or a rematch.
+// Matches already in progress still finish and report normally.
+//
+// Keyed on the season rather than on a flag of its own: the ladder is between
+// seasons exactly while the active season is past its announced end and the
+// rollover has not landed yet, so play resumes by itself the moment it does
+// (see endActiveSeasonIfDue) and the queue can never open on the finished
+// season's ratings. The QUEUE_CLOSED environment variable this replaces took a
+// redeploy to clear, which is why Season 1's rollover sat unfired for five days
+// behind a queue nobody had a deadline to reopen.
+//
+// A season with no scheduledEndAt is never off-season — it runs until someone
+// ends it from the admin Seasons page.
+//
+// QUEUE_HOLD=1 on the deployment closes the queue regardless of the season,
+// which is the maintenance lever the old variable doubled as. Deliberately not
+// the QUEUE_CLOSED name: that one is still set on production from the Season 1
+// off-season, so reading it here would hold the queue shut straight past the
+// restart. Nothing reads QUEUE_CLOSED any more; it can be deleted at leisure.
+export async function isQueueClosed(now = new Date()) {
+  if (process.env.QUEUE_HOLD === "1") return true;
+  const season = await getActiveSeason();
+  return !!season?.scheduledEndAt && season.scheduledEndAt <= now;
+}
 
 export const QUEUE_CLOSED_MESSAGE = {
   en: "The season has ended and the queue is closed until the next one starts.",
   es: "La temporada terminó y la cola está cerrada hasta que empiece la siguiente.",
 };
 
-function assertQueueOpen() {
-  if (QUEUE_CLOSED) throw new LocalizedError(QUEUE_CLOSED_MESSAGE);
+async function assertQueueOpen() {
+  if (await isQueueClosed()) throw new LocalizedError(QUEUE_CLOSED_MESSAGE);
 }
 
 export const ROOM_CODE_PATTERN = /^[A-Z0-9]{5}$/;
@@ -556,7 +576,7 @@ export async function joinLobbyAndTryPair(
   existingRoomCode: string | null = null,
   mode: MatchMode = MatchMode.STANDARD,
 ) {
-  assertQueueOpen();
+  await assertQueueOpen();
   // Randitto has its own rating track (see trackFor), so the practice flag
   // has nothing to express on it — forced off rather than carried, to keep a
   // fourth "practising at randitto" ladder from existing by accident.
@@ -767,7 +787,7 @@ export async function updateLobbyRoomCode(userId: string, roomCode: string | nul
 // a player who was gone for a whole window gets the ordinary "your spot
 // expired" treatment and requeues instead of silently holding a stale spot.
 export async function touchWaitingLobbyEntry(userId: string) {
-  if (QUEUE_CLOSED) return;
+  if (await isQueueClosed()) return;
   const now = Date.now();
   try {
     const entry = await prisma.ratingLobbyEntry.findFirst({
@@ -804,7 +824,7 @@ export async function touchWaitingLobbyEntry(userId: string) {
 // on a match. The 5-minute cron sweep is still there as a fallback if a
 // retry tick keeps failing.
 export async function retryPairForWaitingUser(userId: string) {
-  if (QUEUE_CLOSED) return;
+  if (await isQueueClosed()) return;
   try {
     const now = new Date();
     const entry = await prisma.ratingLobbyEntry.findFirst({
@@ -897,7 +917,7 @@ export async function createDirectMatch(
   // players into an ordinary rated match without either of them asking.
   mode: MatchMode = MatchMode.STANDARD,
 ) {
-  assertQueueOpen();
+  await assertQueueOpen();
   const now = new Date();
   const match = await tx.ratingMatch.create({
     data: {
@@ -991,7 +1011,7 @@ function canMatch(
 }
 
 export async function sweepLobbyPairing(maxPairs = 50) {
-  if (QUEUE_CLOSED) return 0;
+  if (await isQueueClosed()) return 0;
   let paired = 0;
   const now = new Date();
   const blockedPairs = await getAllBlockedPairKeys();
