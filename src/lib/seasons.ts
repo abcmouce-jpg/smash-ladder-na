@@ -19,16 +19,17 @@ export const PRE_SEASON_STARTS_AT = new Date("2026-07-25T18:00:00-04:00");
 
 export const PRE_SEASON_NAME = "Preseason";
 
-// Every season runs a fixed 2 months. A newly created season is stamped with
-// a scheduledEndAt of 8pm ET on the 25th two months out (see nextSeasonEndAt),
-// so the finalize cron rolls it over on its own with no manual step (see
-// endActiveSeasonIfDue).
-export const SEASON_DURATION_MONTHS = 2;
+// Every season runs a fixed 3 months. A newly created season is stamped with a
+// scheduledEndAt of 8pm ET three months out (see nextSeasonEndAt), so the
+// finalize cron rolls it over on its own with no manual step (see
+// endActiveSeasonIfDue). Raised from 2 on 2026-12-01, with Season 2.
+export const SEASON_DURATION_MONTHS = 3;
 
-// The preseason runs the same fixed length as any other season; kept as its
-// own name because the preseason copy on the leaderboard/rules pages reads it
-// that way.
-export const PRE_SEASON_DURATION_MONTHS = SEASON_DURATION_MONTHS;
+// What the preseason actually ran, which is the only thing the preseason copy
+// on the leaderboard/rules pages is describing. Pinned rather than tracking
+// SEASON_DURATION_MONTHS, so changing the season length can't retroactively
+// rewrite how long the preseason is said to have been.
+export const PRE_SEASON_DURATION_MONTHS = 2;
 
 // The preseason's announced end, pinned to 2pm ET on the day that 2 months out
 // lands rather than deriving it from PRE_SEASON_STARTS_AT's own 6pm ET time of
@@ -54,11 +55,11 @@ export function addMonths(date: Date, months: number): Date {
 const SEASON_END_HOUR_ET = 20;
 
 // The default scheduledEndAt for a season that starts (rolls over) at `start`:
-// 8pm ET on the same day-of-month, SEASON_DURATION_MONTHS later. Rollovers land
-// on the 25th, so seasons end on the 25th every other month. The wall clock is
-// pinned to 8pm ET via zonedTimeToUtc (which resolves the EST/EDT offset for
-// the target date) instead of reusing `start`'s own UTC time of day, which
-// would drift an hour across a DST boundary.
+// 8pm ET on the same day-of-month, SEASON_DURATION_MONTHS later — so a season
+// ends on whatever day-of-month the one before it rolled over on. The wall
+// clock is pinned to 8pm ET via zonedTimeToUtc (which resolves the EST/EDT
+// offset for the target date) instead of reusing `start`'s own UTC time of day,
+// which would drift an hour across a DST boundary.
 export function nextSeasonEndAt(start: Date): Date {
   const [year, month, day] = dayKeyInTimeZone(start).split("-").map(Number);
   // addMonths preserves the day-of-month (clamping to the target month's last
@@ -72,6 +73,21 @@ export function nextSeasonEndAt(start: Date): Date {
     hour: SEASON_END_HOUR_ET,
   });
 }
+
+// The announced restart: the instant the rollover the off-season held back is
+// allowed to fire — and so, since isQueueClosed in lib/lobby keys off the
+// rollover having landed, the instant play resumes. Lined up with the finalize
+// cron's 8pm ET tick (see vercel.json), which is also the hour every season is
+// scheduled to end.
+//
+// Pinned here rather than gated on a QUEUE_CLOSED environment variable, which
+// is how the off-season started out. An environment variable only takes effect
+// on a redeploy, so reopening needed someone to both remove it and ship — and
+// because the finalize cron held the rollover for as long as it was set,
+// Season 1's rollover, due 2026-11-26, sat unfired for five days with nothing
+// reporting that it had. An instant restarts the ladder on its own, at a time
+// that can be announced in advance, the same shape as PRE_SEASON_STARTS_AT.
+export const RESTART_ROLLOVER_AT = new Date("2026-12-01T20:00:00-05:00");
 
 export function hasPreSeasonStarted() {
   return Date.now() >= PRE_SEASON_STARTS_AT.getTime();
@@ -359,10 +375,13 @@ export async function endActiveSeasonAndStartNext(
       },
     });
 
-    const seasonCount = await tx.season.count();
+    // Excludes the preseason, which is named rather than numbered: counting it
+    // would make the season after Season 1 come out "Season 3". nextName (the
+    // admin form) still overrides.
+    const numberedSeasonCount = await tx.season.count({ where: { name: { not: PRE_SEASON_NAME } } });
     const created = await tx.season.create({
       data: {
-        name: nextName ?? `Season ${seasonCount + 1}`,
+        name: nextName ?? `Season ${numberedSeasonCount + 1}`,
         startsAt: now,
         // Omitted → the standard 2-month season ending 8pm ET on the 25th;
         // explicit null → manual-only.
@@ -412,16 +431,24 @@ export async function endActiveSeasonAndStartNext(
   }
 }
 
+// The off-season hold the finalize cron gates the rollover on: a season whose
+// announced end passed while play was closed waits for the restart instead of
+// starting the next one on whatever tick happened to run. Inert once the
+// restart is past, so it needs no condition on the season itself.
+export function isRolloverHeld(now = new Date()) {
+  return now < RESTART_ROLLOVER_AT;
+}
+
 // Polled from the cron route on every tick. Fires the moment the active
 // season's announced scheduledEndAt passes — false (no-op) for a season with
 // no scheduledEndAt, which stays fully manual via the admin Seasons page.
 export async function endActiveSeasonIfDue(now = new Date()) {
   const active = await getActiveSeason();
   if (!active?.scheduledEndAt || now < active.scheduledEndAt) return false;
-  // The generic `Season ${count + 1}` default counts the preseason itself,
-  // which would otherwise land on "Season 2" for the first real season —
-  // named explicitly here so the one auto-triggered rollover anyone's likely
-  // to actually see unattended still reads right.
+  // The numbered default (see endActiveSeasonAndStartNext) already skips the
+  // preseason in its count, so rolling the preseason over lands on "Season 1"
+  // on its own; kept explicit because this is the one auto-triggered rollover
+  // anyone is likely to see unattended.
   const nextName = active.name === PRE_SEASON_NAME ? "Season 1" : undefined;
   await endActiveSeasonAndStartNext(nextName, now);
   return true;

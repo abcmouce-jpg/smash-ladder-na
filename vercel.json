@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/api/cron/finalize",
-      "schedule": "0 4 * * *"
+      "schedule": "*/5 * * * *"
     }
   ]
 }

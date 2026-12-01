@@ -16,7 +16,10 @@ import {
   PRE_SEASON_STARTS_AT,
   PRE_SEASON_EXPECTED_END_AT,
   setActiveSeasonAlgorithm,
+  RESTART_ROLLOVER_AT,
+  isRolloverHeld,
 } from "@/lib/seasons";
+import { isQueueClosed } from "@/lib/lobby";
 import { createTestUser } from "@/test/factories";
 import { isCancelSuspendThreshold } from "@/lib/account";
 
@@ -63,17 +66,17 @@ describe("addMonths", () => {
 });
 
 describe("nextSeasonEndAt", () => {
-  it("pins the next end to 8pm ET on the 25th, two months on", () => {
-    // Season 1's rollover (~3:13pm ET on Sept 25, 2026, EDT) → Nov 25, 2026 at
-    // 8pm EST (UTC-5) == 2026-11-26T01:00:00Z.
-    expect(nextSeasonEndAt(new Date("2026-09-25T19:13:00Z")).toISOString()).toBe("2026-11-26T01:00:00.000Z");
+  it("pins the next end to 8pm ET on the same day-of-month, three months on", () => {
+    // Season 1's rollover (~3:13pm ET on Sept 25, 2026, EDT) → Dec 25, 2026 at
+    // 8pm EST (UTC-5) == 2026-12-26T01:00:00Z.
+    expect(nextSeasonEndAt(new Date("2026-09-25T19:13:00Z")).toISOString()).toBe("2026-12-26T01:00:00.000Z");
   });
 
   it("stays at 8pm ET across the EST/EDT switch", () => {
-    // Nov 25, 2026 (EST) → Jan 25, 2027 at 8pm EST == 2027-01-26T01:00:00Z.
-    expect(nextSeasonEndAt(new Date("2026-11-26T01:00:00Z")).toISOString()).toBe("2027-01-26T01:00:00.000Z");
-    // Jan 25, 2027 (EST) → Mar 25, 2027 at 8pm EDT (UTC-4) == 2027-03-26T00:00:00Z.
-    expect(nextSeasonEndAt(new Date("2027-01-26T01:00:00Z")).toISOString()).toBe("2027-03-26T00:00:00.000Z");
+    // Nov 25, 2026 (EST) → Feb 25, 2027 at 8pm EST == 2027-02-26T01:00:00Z.
+    expect(nextSeasonEndAt(new Date("2026-11-26T01:00:00Z")).toISOString()).toBe("2027-02-26T01:00:00.000Z");
+    // Jan 25, 2027 (EST) → Apr 25, 2027 at 8pm EDT (UTC-4) == 2027-04-26T00:00:00Z.
+    expect(nextSeasonEndAt(new Date("2027-01-26T01:00:00Z")).toISOString()).toBe("2027-04-26T00:00:00.000Z");
   });
 });
 
@@ -416,6 +419,22 @@ describe("endActiveSeasonIfDue", () => {
     expect(cancelledMatch.status).toBe("CANCELLED");
   });
 
+  it('numbers the season after Season 1 "Season 2" with the preseason still in the table', async () => {
+    // The shape production is actually in: a finished preseason row plus the
+    // numbered season that is rolling over. A plain season count would include
+    // the preseason and name this one "Season 3".
+    const scheduledEndAt = new Date(before.getTime() + 60 * 60 * 1000);
+    await prisma.season.create({
+      data: { name: PRE_SEASON_NAME, startsAt: new Date(before.getTime() - 60 * 60 * 1000), endsAt: before },
+    });
+    await prisma.season.create({ data: { name: "Season 1", startsAt: before, scheduledEndAt } });
+
+    await endActiveSeasonIfDue(new Date(scheduledEndAt.getTime() + 60_000));
+
+    const active = await getActiveSeason();
+    expect(active?.name).toBe("Season 2");
+  });
+
   it('names the season after the preseason "Season 1", not the generic count-based default', async () => {
     const scheduledEndAt = new Date(before.getTime() + 60 * 60 * 1000);
     await prisma.season.create({ data: { name: PRE_SEASON_NAME, startsAt: before, scheduledEndAt } });
@@ -568,5 +587,82 @@ describe("setActiveSeasonAlgorithm", () => {
 
   it("refuses when there is no season running", async () => {
     await expect(setActiveSeasonAlgorithm(RatingAlgorithm.SMASHMATE)).rejects.toThrow(/No active season/);
+  });
+});
+
+describe("isQueueClosed", () => {
+  it("is closed while a due rollover has not landed, and open once it has", async () => {
+    const scheduledEndAt = new Date(RESTART_ROLLOVER_AT.getTime() - 5 * 24 * 60 * 60 * 1000);
+    await prisma.season.create({ data: { name: "Season 1", startsAt: before, scheduledEndAt } });
+
+    // Past its announced end with the rollover still held: between seasons.
+    expect(await isQueueClosed(RESTART_ROLLOVER_AT)).toBe(true);
+
+    await endActiveSeasonIfDue(RESTART_ROLLOVER_AT);
+
+    // The rollover is what reopens play — there is no second switch to remember.
+    expect(await isQueueClosed(RESTART_ROLLOVER_AT)).toBe(false);
+  });
+
+  it("leaves a running season's queue open before its end passes", async () => {
+    const scheduledEndAt = new Date(RESTART_ROLLOVER_AT.getTime() + 30 * 24 * 60 * 60 * 1000);
+    await prisma.season.create({ data: { name: "Season 2", startsAt: RESTART_ROLLOVER_AT, scheduledEndAt } });
+    expect(await isQueueClosed(RESTART_ROLLOVER_AT)).toBe(false);
+  });
+
+  it("never closes a season that has no announced end", async () => {
+    await prisma.season.create({ data: { name: "Season 1", startsAt: before } });
+    expect(await isQueueClosed(new Date(RESTART_ROLLOVER_AT.getTime() + 86_400_000))).toBe(false);
+  });
+});
+
+describe("the 2026-12-01 restart, with production's own values", () => {
+  it("rolls Season 1 into a 3-month Season 2 on the 8pm ET tick", async () => {
+    // Season 1 as it stands in production: announced end 2026-11-26 20:00 ET,
+    // unfired because the queue was shut for the off-season the same night.
+    await prisma.season.create({
+      data: {
+        name: PRE_SEASON_NAME,
+        startsAt: new Date("2026-07-25T22:06:33.008Z"),
+        endsAt: new Date("2026-09-25T19:13:48.045Z"),
+        scheduledEndAt: new Date("2026-09-25T18:00:00.000Z"),
+        algorithm: RatingAlgorithm.ELO,
+      },
+    });
+    await prisma.season.create({
+      data: {
+        name: "Season 1",
+        startsAt: new Date("2026-09-25T19:13:48.045Z"),
+        scheduledEndAt: new Date("2026-11-26T01:00:00.000Z"),
+        algorithm: RatingAlgorithm.GLICKO2,
+      },
+    });
+
+    // The finalize cron's tick, 01:00 UTC = 8pm EST (see vercel.json).
+    expect(await endActiveSeasonIfDue(new Date("2026-12-02T01:00:00.000Z"))).toBe(true);
+
+    const active = await getActiveSeason();
+    expect(active?.name).toBe("Season 2");
+    expect(active?.algorithm).toBe(RatingAlgorithm.GLICKO2);
+    // 8pm ET on 2027-03-01: three months on from the restart (see
+    // SEASON_DURATION_MONTHS), which is also where nextSeasonEndAt lands it.
+    expect(active?.scheduledEndAt?.toISOString()).toBe("2027-03-02T01:00:00.000Z");
+  });
+});
+
+describe("isRolloverHeld", () => {
+  it("holds a due rollover until the announced restart, then lets it fire", () => {
+    expect(isRolloverHeld(new Date(RESTART_ROLLOVER_AT.getTime() - 60_000))).toBe(true);
+    expect(isRolloverHeld(RESTART_ROLLOVER_AT)).toBe(false);
+  });
+
+  it("is what gates the restart, with play following the rollover", async () => {
+    const scheduledEndAt = new Date(RESTART_ROLLOVER_AT.getTime() - 5 * 24 * 60 * 60 * 1000);
+    await prisma.season.create({ data: { name: "Season 1", startsAt: before, scheduledEndAt } });
+
+    // A tick short of the restart leaves both the rollover and play held.
+    const early = new Date(RESTART_ROLLOVER_AT.getTime() - 60_000);
+    expect(isRolloverHeld(early)).toBe(true);
+    expect(await isQueueClosed(early)).toBe(true);
   });
 });
