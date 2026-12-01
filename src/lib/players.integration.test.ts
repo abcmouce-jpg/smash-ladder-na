@@ -59,6 +59,7 @@ async function createGame(
   actorBCharacter: string | null,
   winnerId: string | null,
   stage?: string | null,
+  movesets?: { actorA?: string | null; actorB?: string | null },
 ) {
   return prisma.matchGame.create({
     data: {
@@ -67,9 +68,11 @@ async function createGame(
       actorAId,
       actorAStrikes: 1,
       actorACharacter,
+      actorAMoveset: movesets?.actorA ?? null,
       actorBId,
       actorBStrikes: 2,
       actorBCharacter,
+      actorBMoveset: movesets?.actorB ?? null,
       winnerId,
       finalStage: stage ?? null,
     },
@@ -768,8 +771,53 @@ describe("getPlayerMatchHistory", () => {
 
     const [entry] = await getPlayerMatchHistory(player.id);
     expect(entry.score).toEqual({ wins: 2, losses: 1 });
-    expect(entry.characters).toEqual(["Terry", "Cloud"]);
-    expect(entry.opponentCharacters).toEqual(["Ken"]);
+    expect(entry.characters).toEqual([
+      { character: "Terry", moveset: null },
+      { character: "Cloud", moveset: null },
+    ]);
+    expect(entry.opponentCharacters).toEqual([{ character: "Ken", moveset: null }]);
+  });
+
+  it("carries a Mii's moveset into the summary and per-game details", async () => {
+    const player = await createTestUser();
+    const opponent = await createTestUser();
+    const match = await createConfirmedMatch(player.id, opponent.id);
+    await createGame(match.id, 1, player.id, "Mii Brawler", opponent.id, "Mii Gunner", player.id, null, {
+      actorA: "1332",
+      actorB: "2131",
+    });
+    await createGame(match.id, 2, player.id, "Mii Brawler", opponent.id, "Mii Gunner", opponent.id, null, {
+      actorA: "1221",
+      actorB: "2131",
+    });
+
+    const [entry] = await getPlayerMatchHistory(player.id);
+    // A different code is a different pick, so both Brawler movesets survive.
+    expect(entry.characters).toEqual([
+      { character: "Mii Brawler", moveset: "1332" },
+      { character: "Mii Brawler", moveset: "1221" },
+    ]);
+    expect(entry.opponentCharacters).toEqual([{ character: "Mii Gunner", moveset: "2131" }]);
+    expect(entry.games).toEqual([
+      {
+        gameNumber: 1,
+        character: "Mii Brawler",
+        moveset: "1332",
+        opponentCharacter: "Mii Gunner",
+        opponentMoveset: "2131",
+        stage: null,
+        won: true,
+      },
+      {
+        gameNumber: 2,
+        character: "Mii Brawler",
+        moveset: "1221",
+        opponentCharacter: "Mii Gunner",
+        opponentMoveset: "2131",
+        stage: null,
+        won: false,
+      },
+    ]);
   });
 
   it("ignores games with no decided winner when computing score", async () => {
@@ -781,7 +829,7 @@ describe("getPlayerMatchHistory", () => {
 
     const [entry] = await getPlayerMatchHistory(player.id);
     expect(entry.score).toEqual({ wins: 1, losses: 0 });
-    expect(entry.characters).toEqual(["Terry"]);
+    expect(entry.characters).toEqual([{ character: "Terry", moveset: null }]);
   });
 
   it("returns an empty score and character list when no games were recorded", async () => {
@@ -806,9 +854,33 @@ describe("getPlayerMatchHistory", () => {
 
     const [entry] = await getPlayerMatchHistory(player.id);
     expect(entry.games).toEqual([
-      { gameNumber: 1, character: "Terry", opponentCharacter: "Ken", stage: "Pokémon Stadium 2", won: true },
-      { gameNumber: 2, character: "Terry", opponentCharacter: "Ken", stage: "Final Destination", won: false },
-      { gameNumber: 3, character: "Cloud", opponentCharacter: "Ken", stage: null, won: true },
+      {
+        gameNumber: 1,
+        character: "Terry",
+        moveset: null,
+        opponentCharacter: "Ken",
+        opponentMoveset: null,
+        stage: "Pokémon Stadium 2",
+        won: true,
+      },
+      {
+        gameNumber: 2,
+        character: "Terry",
+        moveset: null,
+        opponentCharacter: "Ken",
+        opponentMoveset: null,
+        stage: "Final Destination",
+        won: false,
+      },
+      {
+        gameNumber: 3,
+        character: "Cloud",
+        moveset: null,
+        opponentCharacter: "Ken",
+        opponentMoveset: null,
+        stage: null,
+        won: true,
+      },
     ]);
   });
 
@@ -822,8 +894,24 @@ describe("getPlayerMatchHistory", () => {
     const [entry] = await getPlayerMatchHistory(player.id);
     expect(entry.score).toEqual({ wins: 1, losses: 0 });
     expect(entry.games).toEqual([
-      { gameNumber: 1, character: "Terry", opponentCharacter: "Ken", stage: "Small Battlefield", won: true },
-      { gameNumber: 2, character: "Mario", opponentCharacter: "Kirby", stage: "Final Destination", won: null },
+      {
+        gameNumber: 1,
+        character: "Terry",
+        moveset: null,
+        opponentCharacter: "Ken",
+        opponentMoveset: null,
+        stage: "Small Battlefield",
+        won: true,
+      },
+      {
+        gameNumber: 2,
+        character: "Mario",
+        moveset: null,
+        opponentCharacter: "Kirby",
+        opponentMoveset: null,
+        stage: "Final Destination",
+        won: null,
+      },
     ]);
   });
 

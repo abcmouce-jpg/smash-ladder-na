@@ -173,15 +173,31 @@ export function isMatchupCharacter(character: string): boolean {
 
 // The 3 Mii fighters — the only characters that take a user-entered
 // moveset string (see MOVESET_PATTERN) alongside the pick itself.
-export const MII_CHARACTERS: readonly SmashCharacter[] = ["Mii Brawler", "Mii Swordfighter", "Mii Gunner"];
+export const MII_CHARACTERS = [
+  "Mii Brawler",
+  "Mii Swordfighter",
+  "Mii Gunner",
+] as const satisfies readonly SmashCharacter[];
 
-export function isMiiCharacter(character: string): boolean {
+export type MiiCharacter = (typeof MII_CHARACTERS)[number];
+
+export function isMiiCharacter(character: string): character is MiiCharacter {
   return (MII_CHARACTERS as readonly string[]).includes(character);
 }
 
-// A Mii's custom moveset: 4 special moves, each customized to one of 4
-// variants, entered as a 4-digit string like "1221".
-export const MOVESET_PATTERN = /^[1-4]{4}$/;
+// A Mii's custom moveset: one of 3 variants for each of the 4 special slots,
+// entered as a 4-digit string in slot order (neutral, side, up, down) like
+// "1221". Each digit is 1-3 because Ultimate gives every Mii special slot
+// three choices — the default plus two customs.
+export const MOVESET_PATTERN = /^[1-3]{4}$/;
+
+// A character pick as it reads in compact summaries such as match history:
+// the fighter's name, plus a Mii's moveset code in parentheses when there is
+// one (e.g. "Mii Brawler (1111)"). Non-Mii picks and Miis without a recorded
+// code read as just the name.
+export function characterPickLabel(character: string, moveset: string | null | undefined): string {
+  return moveset ? `${character} (${moveset})` : character;
+}
 
 /**
  * A character's URL segment.

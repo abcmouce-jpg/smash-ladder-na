@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   characterFromSlug,
   characterPageTarget,
+  characterPickLabel,
   characterSlug,
   ECHO_FIGHTER_GROUPS,
   echoGroupCanonical,
@@ -120,11 +121,11 @@ describe("isMiiCharacter", () => {
 });
 
 describe("MOVESET_PATTERN", () => {
-  it("matches 4 digits, each 1-4", () => {
+  it("matches 4 digits, each 1-3", () => {
     expect(MOVESET_PATTERN.test("1221")).toBe(true);
     expect(MOVESET_PATTERN.test("3213")).toBe(true);
     expect(MOVESET_PATTERN.test("1111")).toBe(true);
-    expect(MOVESET_PATTERN.test("4444")).toBe(true);
+    expect(MOVESET_PATTERN.test("3333")).toBe(true);
   });
 
   it("rejects the wrong length", () => {
@@ -133,15 +134,29 @@ describe("MOVESET_PATTERN", () => {
     expect(MOVESET_PATTERN.test("")).toBe(false);
   });
 
-  it("rejects digits outside 1-4", () => {
+  it("rejects digits outside 1-3", () => {
     expect(MOVESET_PATTERN.test("1250")).toBe(false);
     expect(MOVESET_PATTERN.test("9999")).toBe(false);
     expect(MOVESET_PATTERN.test("0123")).toBe(false);
+    // Ultimate gives each Mii special slot three choices, not four.
+    expect(MOVESET_PATTERN.test("4444")).toBe(false);
   });
 
   it("rejects non-digit characters", () => {
     expect(MOVESET_PATTERN.test("12a1")).toBe(false);
     expect(MOVESET_PATTERN.test("12 1")).toBe(false);
+  });
+});
+
+describe("characterPickLabel", () => {
+  it("appends a Mii's moveset code in parentheses", () => {
+    expect(characterPickLabel("Mii Brawler", "1111")).toBe("Mii Brawler (1111)");
+  });
+
+  it("leaves non-Mii picks and code-less Miis as the bare name", () => {
+    expect(characterPickLabel("Mario", null)).toBe("Mario");
+    expect(characterPickLabel("Mii Gunner", null)).toBe("Mii Gunner");
+    expect(characterPickLabel("Mii Gunner", undefined)).toBe("Mii Gunner");
   });
 });
 
