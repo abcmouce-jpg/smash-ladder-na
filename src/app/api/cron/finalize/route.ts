@@ -22,6 +22,10 @@ async function handle(request: Request) {
   // on the queue being closed: gating it on the queue is what left Season 1's
   // rollover unfired for five days once the queue was shut for the off-season,
   // because reopening the queue took a redeploy nobody had a deadline for.
+  //
+  // vercel.json ticks this every 5 minutes, so a rollover lands within five
+  // minutes of a season's announced end rather than whenever the next daily
+  // tick happened to come round.
   const seasonRolledOver = isRolloverHeld() ? false : await endActiveSeasonIfDue();
 
   // Pair off anyone still waiting before considering expiry, so a burst of
