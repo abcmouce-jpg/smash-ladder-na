@@ -359,10 +359,13 @@ export async function endActiveSeasonAndStartNext(
       },
     });
 
-    const seasonCount = await tx.season.count();
+    // Excludes the preseason, which is named rather than numbered: counting it
+    // would make the season after Season 1 come out "Season 3". nextName (the
+    // admin form) still overrides.
+    const numberedSeasonCount = await tx.season.count({ where: { name: { not: PRE_SEASON_NAME } } });
     const created = await tx.season.create({
       data: {
-        name: nextName ?? `Season ${seasonCount + 1}`,
+        name: nextName ?? `Season ${numberedSeasonCount + 1}`,
         startsAt: now,
         // Omitted → the standard 2-month season ending 8pm ET on the 25th;
         // explicit null → manual-only.
@@ -418,10 +421,10 @@ export async function endActiveSeasonAndStartNext(
 export async function endActiveSeasonIfDue(now = new Date()) {
   const active = await getActiveSeason();
   if (!active?.scheduledEndAt || now < active.scheduledEndAt) return false;
-  // The generic `Season ${count + 1}` default counts the preseason itself,
-  // which would otherwise land on "Season 2" for the first real season —
-  // named explicitly here so the one auto-triggered rollover anyone's likely
-  // to actually see unattended still reads right.
+  // The numbered default (see endActiveSeasonAndStartNext) already skips the
+  // preseason in its count, so rolling the preseason over lands on "Season 1"
+  // on its own; kept explicit because this is the one auto-triggered rollover
+  // anyone is likely to see unattended.
   const nextName = active.name === PRE_SEASON_NAME ? "Season 1" : undefined;
   await endActiveSeasonAndStartNext(nextName, now);
   return true;

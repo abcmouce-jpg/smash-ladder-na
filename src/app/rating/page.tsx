@@ -150,8 +150,8 @@ export default async function RatingPage() {
           <p>
             A season is a rating period. When one ends, everyone is reset for the next, so a season is a fresh field
             rather than a permanent record — and a rating earned in one season is not comparable to one from another.
-            Season 1 runs on Glicko-2; the preseason before it ran on plain Elo, which is why older numbers moved
-            differently.
+            Every season from Season 1 on runs on Glicko-2; the preseason before them ran on plain Elo, which is why the
+            oldest numbers moved differently.
           </p>
         </Section>
 
@@ -280,8 +280,8 @@ function RatingPageEs() {
           <p>
             Una temporada es un periodo de clasificación. Al terminar una, todos se reinician para la siguiente, así que
             una temporada es un campo nuevo y no un registro permanente — y una clasificación de una temporada no es
-            comparable con la de otra. La Temporada 1 corre sobre Glicko-2; la pretemporada anterior corrió sobre Elo
-            simple, y por eso los números viejos se movían distinto.
+            comparable con la de otra. Todas las temporadas desde la Temporada 1 corren sobre Glicko-2; la pretemporada
+            anterior corrió sobre Elo simple, y por eso los números más viejos se movían distinto.
           </p>
         </Section>
 
