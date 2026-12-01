@@ -124,14 +124,14 @@ describe("crediting a cancelled set that has already been built on", () => {
     await activeSeason();
   });
 
-  async function playedSince(a: string, b: string) {
+  async function playedSince(a: string, b: string, confirmedAt = new Date()) {
     await prisma.ratingMatch.create({
       data: {
         player1Id: a,
         player2Id: b,
         expiresAt: new Date(),
         status: MatchStatus.CONFIRMED,
-        confirmedAt: new Date(),
+        confirmedAt,
       },
     });
   }
@@ -182,9 +182,14 @@ describe("crediting a cancelled set that has already been built on", () => {
     const p1 = await createTestUser();
     const p2 = await createTestUser();
     const other = await createTestUser();
-    const stale = await cancelledMatch(p1.id, p2.id, new Date(Date.now() - 3_600_000));
-    await playedSince(p1.id, other.id);
-    const fresh = await cancelledMatch(other.id, p2.id);
+    // Give the confirmed set an explicit instant strictly before the fresh
+    // cancel. Relying on two `new Date()` calls to differ is a flake: when
+    // they land in the same millisecond, `confirmedAt >= createdAt` in
+    // cancelledMatchIsConvertible makes `fresh` look built-on too.
+    const now = Date.now();
+    const stale = await cancelledMatch(p1.id, p2.id, new Date(now - 3_600_000));
+    await playedSince(p1.id, other.id, new Date(now - 60_000));
+    const fresh = await cancelledMatch(other.id, p2.id, new Date(now));
 
     const ids = (await listLateCancelledMatches()).map((m) => m.id);
     expect(ids).toContain(stale.id);
