@@ -21,7 +21,7 @@ import {
   cancelLobbyEntry,
   getActiveLobbyEntry,
   getLobbyActivityStats,
-  QUEUE_CLOSED,
+  isQueueClosed,
   QUEUE_CLOSED_MESSAGE,
   retryPairForWaitingUser,
   touchWaitingLobbyEntry,
@@ -205,10 +205,10 @@ export default async function LobbyPage() {
 
   await retryPairForWaitingUser(session.user.id);
   const entry = await getActiveLobbyEntry(session.user.id);
-  // Off-season (see QUEUE_CLOSED): a player still finishing a set keeps the
+  // Off-season (see isQueueClosed): a player still finishing a set keeps the
   // full lobby so they can play it out and report; everyone else gets the
   // notice, and a spot left over from before the close is released.
-  if (QUEUE_CLOSED && entry?.status !== "PAIRED") {
+  if ((await isQueueClosed()) && entry?.status !== "PAIRED") {
     if (entry?.status === "WAITING") await cancelLobbyEntry(session.user.id);
     return (
       <main className="mx-auto w-full max-w-3xl px-6 py-16">

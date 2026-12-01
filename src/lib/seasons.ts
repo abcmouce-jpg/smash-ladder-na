@@ -73,6 +73,28 @@ export function nextSeasonEndAt(start: Date): Date {
   });
 }
 
+// The announced restart: the instant the rollover the off-season held back is
+// allowed to fire — and so, since isQueueClosed in lib/lobby keys off the
+// rollover having landed, the instant play resumes. Lined up with the finalize
+// cron's 8pm ET tick (see vercel.json), which is also the hour every season is
+// scheduled to end.
+//
+// Pinned here rather than gated on a QUEUE_CLOSED environment variable, which
+// is how the off-season started out. An environment variable only takes effect
+// on a redeploy, so reopening needed someone to both remove it and ship — and
+// because the finalize cron held the rollover for as long as it was set,
+// Season 1's rollover, due 2026-11-26, sat unfired for five days with nothing
+// reporting that it had. An instant restarts the ladder on its own, at a time
+// that can be announced in advance, the same shape as PRE_SEASON_STARTS_AT.
+export const RESTART_ROLLOVER_AT = new Date("2026-12-01T20:00:00-05:00");
+
+// Season 2 runs 2.5 months rather than the standard SEASON_DURATION_MONTHS,
+// decided when the restart above was scheduled. Pinned because addMonths does
+// whole-month arithmetic and cannot express the half — and applied only to the
+// rollover the closed queue held back, never to a season that reaches its end
+// on its own schedule.
+export const HELD_ROLLOVER_NEXT_END_AT = new Date("2027-02-14T20:00:00-05:00");
+
 export function hasPreSeasonStarted() {
   return Date.now() >= PRE_SEASON_STARTS_AT.getTime();
 }
@@ -415,6 +437,23 @@ export async function endActiveSeasonAndStartNext(
   }
 }
 
+// The off-season hold the finalize cron gates the rollover on: a season whose
+// announced end passed while play was closed waits for the restart instead of
+// starting the next one on whatever tick happened to run. Inert once the
+// restart is past, so it needs no condition on the season itself.
+export function isRolloverHeld(now = new Date()) {
+  return now < RESTART_ROLLOVER_AT;
+}
+
+// True only for the rollover the off-season held back: the season whose
+// announced end sits behind the restart instant. Season 2's own end is past it,
+// so the pin cannot leak into the seasons that follow, and the upper bound
+// means a constant left in place too long can never stamp a season with an end
+// that has already gone by (which would roll it over again on the next tick).
+export function takesHeldRolloverLength(scheduledEndAt: Date, now: Date) {
+  return now >= RESTART_ROLLOVER_AT && now < HELD_ROLLOVER_NEXT_END_AT && scheduledEndAt < RESTART_ROLLOVER_AT;
+}
+
 // Polled from the cron route on every tick. Fires the moment the active
 // season's announced scheduledEndAt passes — false (no-op) for a season with
 // no scheduledEndAt, which stays fully manual via the admin Seasons page.
@@ -426,7 +465,11 @@ export async function endActiveSeasonIfDue(now = new Date()) {
   // on its own; kept explicit because this is the one auto-triggered rollover
   // anyone is likely to see unattended.
   const nextName = active.name === PRE_SEASON_NAME ? "Season 1" : undefined;
-  await endActiveSeasonAndStartNext(nextName, now);
+  await endActiveSeasonAndStartNext(
+    nextName,
+    now,
+    takesHeldRolloverLength(active.scheduledEndAt, now) ? HELD_ROLLOVER_NEXT_END_AT : undefined,
+  );
   return true;
 }
 
