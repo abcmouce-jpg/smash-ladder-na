@@ -12,6 +12,7 @@ import { LiveStreamProvider } from "@/components/live-streams/selection";
 import { LiveStreamStage } from "@/components/live-streams/stage";
 import { getLang } from "@/lib/i18n";
 import { SetRow } from "@/components/live-streams/set-row";
+import { AdSlot } from "@/components/ad-slot";
 import { tr, trNode } from "@/lib/lang";
 
 // Its own title and description rather than the layout's site-wide pair,
@@ -139,6 +140,8 @@ export default async function SetsFeedPage() {
           ))}
         </div>
       </LiveStreamProvider>
+
+      <AdSlot slot={process.env.NEXT_PUBLIC_ADSENSE_SLOT_LIVE} />
     </main>
   );
 }
