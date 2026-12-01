@@ -1,14 +1,20 @@
 import { describe, it, expect } from "vitest";
-import { rematchCooldownAllows } from "@/lib/rematch-cooldown";
+import { rematchCooldownAllows, MIN_REMATCH_COOLDOWN_HOURS } from "@/lib/rematch-cooldown";
 
 describe("rematchCooldownAllows", () => {
   it("allows it when the two have never played", () => {
     expect(rematchCooldownAllows(undefined, 24, 24)).toBe(true);
   });
 
-  it("allows it when both sides have no cooldown set", () => {
+  // "Anytime" was removed: a legacy null now means the 1-hour minimum rather
+  // than skipping the check entirely.
+  it("treats a legacy null as the 1-hour minimum", () => {
+    expect(MIN_REMATCH_COOLDOWN_HOURS).toBe(1);
     const justNow = new Date();
-    expect(rematchCooldownAllows(justNow, null, null)).toBe(true);
+    expect(rematchCooldownAllows(justNow, null, null)).toBe(false);
+
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    expect(rematchCooldownAllows(twoHoursAgo, null, null)).toBe(true);
   });
 
   it("blocks a rematch before the cooldown elapses", () => {

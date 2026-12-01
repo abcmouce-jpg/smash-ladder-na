@@ -20,6 +20,7 @@ import { getBlockedEitherWayIds } from "@/lib/blocks";
 import { createDirectMatch } from "@/lib/lobby";
 import { recomputeCharacterUsage } from "@/lib/character-stats";
 import { applyGlicko2Inactivity, applyGlicko2Result, glicko2InactivityPeriods } from "@/lib/glicko2";
+import { rematchCumulativeDelta } from "@/lib/rematch-chain";
 import { sendDiscordDM } from "@/lib/discord-bot";
 import { isNotificationEnabled } from "@/lib/notifications";
 import { computeTierChange, deferTierChange } from "@/lib/rank-roles";
@@ -569,9 +570,25 @@ export function smashmateDelta(score: number, expected: number): number {
 // untouched, so this is a superset that both algorithms can live in.
 type RatingState = { rating: number; rd: number; volatility: number };
 
+// The confirmed matches that precede one rematch, oldest first. `baseline` is
+// the state both players brought into the first match of the run — fixed for
+// the whole chain, which is what makes the weighted totals order-independent
+// (see rematch-chain.ts).
+type RematchChain = {
+  baseline: { p1: RatingState; p2: RatingState };
+  prior: { p1Won: boolean }[];
+};
+
 // The one place a season's algorithm is dispatched on. Elo keeps its existing
 // rounding (ratings stay whole numbers there, exactly as before); Glicko-2
 // keeps full precision — the caller decides how to present it.
+//
+// `chain` is only set for a match created by the rematch button that continues
+// a run against the same opponent. When present, the rating is recomputed as
+// the chain's fixed baseline plus every result so far, each weighted by
+// rematchCumulativeDelta — so the same 4-1 record nets the same total no matter
+// what order the games arrived in. RD/volatility still advance from the live
+// state, since the chain only reshapes how much rating the results are worth.
 function nextRatingStates(
   algorithm: RatingAlgorithm,
   p1: RatingState,
@@ -579,36 +596,208 @@ function nextRatingStates(
   p1Score: 0 | 1,
   p1Games: number,
   p2Games: number,
+  chain: RematchChain | null = null,
 ): { p1: RatingState; p2: RatingState } {
   const p1Won = p1Score === 1;
+
+  // The normal single-match update, from the live pre-match states. Still the
+  // whole result outside a chain; inside one it only supplies RD/volatility.
+  let live: { p1: RatingState; p2: RatingState };
   if (algorithm === RatingAlgorithm.GLICKO2) {
     // Glicko-2 narrows a confident rating by fractions of a point against a
     // far-off opponent, so this is the algorithm the zeros actually came from.
     const next = applyGlicko2Result(p1, p2, p1Score);
-    return {
+    live = {
       p1: { ...next.p1, rating: withMinimumMove(p1.rating, next.p1.rating, p1Won) },
       p2: { ...next.p2, rating: withMinimumMove(p2.rating, next.p2.rating, !p1Won) },
+    };
+  } else {
+    const expected1 = expectedScore(p1.rating, p2.rating);
+    const flat = algorithm === RatingAlgorithm.SMASHMATE;
+    const delta1 = flat ? smashmateDelta(p1Score, expected1) : eloDelta(p1Games, p1Score, expected1);
+    const delta2 = flat ? smashmateDelta(1 - p1Score, 1 - expected1) : eloDelta(p2Games, 1 - p1Score, 1 - expected1);
+    // clampDelta already floors both deltas, so this only matters if a rating
+    // carried in from another algorithm is fractional — applied anyway so the
+    // guarantee holds by construction rather than by that argument.
+    live = {
+      p1: {
+        rating: withMinimumMove(p1.rating, Math.round(p1.rating + delta1), p1Won),
+        rd: p1.rd,
+        volatility: p1.volatility,
+      },
+      p2: {
+        rating: withMinimumMove(p2.rating, Math.round(p2.rating + delta2), !p1Won),
+        rd: p2.rd,
+        volatility: p2.volatility,
+      },
+    };
+  }
+
+  if (!chain) return live;
+
+  const base = rematchBaseDeltas(
+    algorithm,
+    chain.baseline.p1,
+    chain.baseline.p2,
+    Math.max(0, p1Games - chain.prior.length),
+    Math.max(0, p2Games - chain.prior.length),
+  );
+  const priorP1Wins = chain.prior.filter((game) => game.p1Won).length;
+  const priorP1Losses = chain.prior.length - priorP1Wins;
+  const p1Wins = priorP1Wins + (p1Won ? 1 : 0);
+  const p1Losses = priorP1Losses + (p1Won ? 0 : 1);
+  // p2's own wins are p1's losses, so no separate tallies are needed.
+  const p1Rating = chain.baseline.p1.rating + rematchCumulativeDelta(base.p1Win, base.p1Loss, p1Wins, p1Losses);
+  const p2Rating = chain.baseline.p2.rating + rematchCumulativeDelta(base.p2Win, base.p2Loss, p1Losses, p1Wins);
+  const round = algorithm === RatingAlgorithm.GLICKO2 ? (rating: number) => rating : Math.round;
+
+  // The floor is applied against the live pre-match rating exactly as outside
+  // a chain, so a heavily weighted fourth win still can't show as +0. (It can
+  // nudge the total off the perfectly order-independent number in that extreme
+  // case; ordinary chains never get near the floor.)
+  return {
+    p1: {
+      rating: withMinimumMove(p1.rating, round(p1Rating), p1Won),
+      rd: live.p1.rd,
+      volatility: live.p1.volatility,
+    },
+    p2: {
+      rating: withMinimumMove(p2.rating, round(p2Rating), !p1Won),
+      rd: live.p2.rd,
+      volatility: live.p2.volatility,
+    },
+  };
+}
+
+// What one ordinary win and one ordinary loss against this opponent are worth,
+// measured from the chain's baseline state. These stay fixed for the whole
+// chain — using the live, already-moved rating here would make the total
+// depend on which result came first again.
+function rematchBaseDeltas(
+  algorithm: RatingAlgorithm,
+  p1: RatingState,
+  p2: RatingState,
+  p1Games: number,
+  p2Games: number,
+): { p1Win: number; p1Loss: number; p2Win: number; p2Loss: number } {
+  if (algorithm === RatingAlgorithm.GLICKO2) {
+    const p1Wins = applyGlicko2Result(p1, p2, 1);
+    const p1Losses = applyGlicko2Result(p1, p2, 0);
+    return {
+      p1Win: p1Wins.p1.rating - p1.rating,
+      p1Loss: p1Losses.p1.rating - p1.rating,
+      p2Win: p1Losses.p2.rating - p2.rating,
+      p2Loss: p1Wins.p2.rating - p2.rating,
     };
   }
 
   const expected1 = expectedScore(p1.rating, p2.rating);
-  const flat = algorithm === RatingAlgorithm.SMASHMATE;
-  const delta1 = flat ? smashmateDelta(p1Score, expected1) : eloDelta(p1Games, p1Score, expected1);
-  const delta2 = flat ? smashmateDelta(1 - p1Score, 1 - expected1) : eloDelta(p2Games, 1 - p1Score, 1 - expected1);
-  // clampDelta already floors both deltas, so this only matters if a rating
-  // carried in from another algorithm is fractional — applied anyway so the
-  // guarantee holds by construction rather than by that argument.
+  const delta =
+    algorithm === RatingAlgorithm.SMASHMATE
+      ? (_games: number, score: number, expected: number) => smashmateDelta(score, expected)
+      : (games: number, score: number, expected: number) => eloDelta(games, score, expected);
   return {
-    p1: {
-      rating: withMinimumMove(p1.rating, Math.round(p1.rating + delta1), p1Won),
-      rd: p1.rd,
-      volatility: p1.volatility,
+    p1Win: delta(p1Games, 1, expected1),
+    p1Loss: delta(p1Games, 0, expected1),
+    p2Win: delta(p2Games, 1, 1 - expected1),
+    p2Loss: delta(p2Games, 0, 1 - expected1),
+  };
+}
+
+const rematchChainSelect = {
+  id: true,
+  player1Id: true,
+  player2Id: true,
+  pairingMethod: true,
+  seasonId: true,
+  reportedWinnerId: true,
+  player1RatingBefore: true,
+  player2RatingBefore: true,
+  player1RdBefore: true,
+  player2RdBefore: true,
+  player1VolatilityBefore: true,
+  player2VolatilityBefore: true,
+} as const;
+
+type RematchChainMatch = Prisma.RatingMatchGetPayload<{ select: typeof rematchChainSelect }>;
+
+// The most recent CONFIRMED match both players shared, ignoring any already
+// seen while walking a chain. Returns null when their latest matches aren't
+// the same game — i.e. one of them played someone else in between, which ends
+// the run.
+async function latestCommonConfirmedMatch(
+  tx: Prisma.TransactionClient,
+  aId: string,
+  bId: string,
+  excludeIds: string[],
+): Promise<RematchChainMatch | null> {
+  const base: Prisma.RatingMatchWhereInput = {
+    status: MatchStatus.CONFIRMED,
+    confirmedAt: { not: null },
+    id: { notIn: excludeIds },
+  };
+  const [lastA, lastB] = await Promise.all([
+    tx.ratingMatch.findFirst({
+      where: { ...base, OR: [{ player1Id: aId }, { player2Id: aId }] },
+      orderBy: { confirmedAt: "desc" },
+      select: rematchChainSelect,
+    }),
+    tx.ratingMatch.findFirst({
+      where: { ...base, OR: [{ player1Id: bId }, { player2Id: bId }] },
+      orderBy: { confirmedAt: "desc" },
+      select: rematchChainSelect,
+    }),
+  ]);
+  if (!lastA || !lastB || lastA.id !== lastB.id) return null;
+  const samePair =
+    (lastA.player1Id === aId && lastA.player2Id === bId) || (lastA.player1Id === bId && lastA.player2Id === aId);
+  return samePair ? lastA : null;
+}
+
+// Reconstructs the chain a rematch continues by walking back through the pair's
+// consecutive confirmed matches. Only matches created by the rematch button
+// continue a run: once a non-REMATCH pairing is reached, that match is the
+// chain's first and the walk stops. Doing this from existing rows (rather than
+// an id stored at creation) keeps cancelled/expired matches out for free —
+// they were never CONFIRMED, so they never count as results.
+async function loadRematchChain(
+  tx: Prisma.TransactionClient,
+  match: { id: string; player1Id: string; player2Id: string; pairingMethod: PairingMethod; seasonId: string | null },
+  live: { p1: RatingState; p2: RatingState },
+): Promise<RematchChain | null> {
+  if (match.pairingMethod !== PairingMethod.REMATCH) return null;
+
+  const prior: RematchChainMatch[] = [];
+  const seen = new Set<string>([match.id]);
+  for (;;) {
+    const prev = await latestCommonConfirmedMatch(tx, match.player1Id, match.player2Id, [...seen]);
+    if (!prev) break;
+    // A season rollover resets every rating, so a run can't meaningfully cross
+    // one even if the pair somehow rematched straight through it.
+    if (prev.seasonId !== match.seasonId) break;
+    if (prev.reportedWinnerId !== match.player1Id && prev.reportedWinnerId !== match.player2Id) return null;
+    prior.unshift(prev);
+    seen.add(prev.id);
+    if (prev.pairingMethod !== PairingMethod.REMATCH) break;
+  }
+
+  const first = prior[0];
+  if (!first) return null;
+
+  return {
+    baseline: {
+      p1: {
+        rating: first.player1RatingBefore ?? live.p1.rating,
+        rd: first.player1RdBefore ?? live.p1.rd,
+        volatility: first.player1VolatilityBefore ?? live.p1.volatility,
+      },
+      p2: {
+        rating: first.player2RatingBefore ?? live.p2.rating,
+        rd: first.player2RdBefore ?? live.p2.rd,
+        volatility: first.player2VolatilityBefore ?? live.p2.volatility,
+      },
     },
-    p2: {
-      rating: withMinimumMove(p2.rating, Math.round(p2.rating + delta2), !p1Won),
-      rd: p2.rd,
-      volatility: p2.volatility,
-    },
+    prior: prior.map((m) => ({ p1Won: m.reportedWinnerId === match.player1Id })),
   };
 }
 
@@ -692,7 +881,13 @@ export async function applyEloAndConfirm(
   const season = await tx.season.findFirst({ where: { endsAt: null }, orderBy: { startsAt: "desc" } });
   const matchRow = await tx.ratingMatch.findUniqueOrThrow({
     where: { id: match.id },
-    select: { createdAt: true, player1IsPracticing: true, player2IsPracticing: true, mode: true },
+    select: {
+      createdAt: true,
+      player1IsPracticing: true,
+      player2IsPracticing: true,
+      mode: true,
+      pairingMethod: true,
+    },
   });
   // Stamped at confirm time (not creation), since that's when the result
   // actually counts — falls back to creating Season 1 if none exists yet.
@@ -733,7 +928,30 @@ export async function applyEloAndConfirm(
   }
 
   const p1Won = winnerId === p1.id;
-  const { p1: p1Next, p2: p2Next } = nextRatingStates(algorithm, p1State, p2State, p1Won ? 1 : 0, p1Games, p2Games);
+  // A match created by the rematch button can continue a run against the same
+  // opponent; see nextRatingStates/loadRematchChain for how that reshapes the
+  // rating. Non-rematch matches (and a rematch whose run was broken by another
+  // opponent) come back null and are rated exactly as before.
+  const chain = await loadRematchChain(
+    tx,
+    {
+      id: match.id,
+      player1Id: match.player1Id,
+      player2Id: match.player2Id,
+      pairingMethod: matchRow.pairingMethod,
+      seasonId,
+    },
+    { p1: p1State, p2: p2State },
+  );
+  const { p1: p1Next, p2: p2Next } = nextRatingStates(
+    algorithm,
+    p1State,
+    p2State,
+    p1Won ? 1 : 0,
+    p1Games,
+    p2Games,
+    chain,
+  );
 
   await tx.ratingMatch.update({
     where: { id: match.id },
@@ -869,6 +1087,7 @@ export async function applyCorrection(
     player2Id: string;
     seasonId: string | null;
     mode: MatchMode;
+    pairingMethod: PairingMethod;
     player1IsPracticing: boolean;
     player2IsPracticing: boolean;
     player1RatingBefore: number | null;
@@ -919,6 +1138,20 @@ export async function applyCorrection(
   };
 
   const p1Won = winnerId === p1.id;
+  // A correction replays the same chain the original confirmation used, so the
+  // weighted result stays consistent instead of reverting to the unweighted
+  // single-match delta.
+  const chain = await loadRematchChain(
+    tx,
+    {
+      id: match.id,
+      player1Id: match.player1Id,
+      player2Id: match.player2Id,
+      pairingMethod: match.pairingMethod,
+      seasonId: match.seasonId,
+    },
+    { p1: p1Before, p2: p2Before },
+  );
   const { p1: p1Next, p2: p2Next } = nextRatingStates(
     algorithm,
     p1Before,
@@ -926,6 +1159,7 @@ export async function applyCorrection(
     p1Won ? 1 : 0,
     p1GamesBefore,
     p2GamesBefore,
+    chain,
   );
 
   await tx.ratingMatch.update({
