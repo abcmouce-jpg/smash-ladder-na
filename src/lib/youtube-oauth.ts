@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { LocalizedError } from "@/lib/localized-error";
+import type { Lang } from "@/lib/i18n";
 
 // Google OAuth + YouTube Data API, for linking a player's own YouTube channel
 // and asking whether it is broadcasting right now.
@@ -24,6 +25,19 @@ export const YOUTUBE_OAUTH_SCOPE = "https://www.googleapis.com/auth/youtube.read
 // /api/youtube/connect (sets it) and /api/youtube/callback (verifies it matches
 // what Google echoes back).
 export const YOUTUBE_STATE_COOKIE = "youtube_oauth_state";
+
+// Temporarily off while Google reviews the OAuth app. Deliberately a code
+// constant rather than a runtime setting: there is nothing for an admin to
+// flip until approval lands, and the connect flow must not start meanwhile.
+// Set this back to true once approved.
+export const YOUTUBE_CONNECT_ENABLED = false;
+
+// What both halves of the flow redirect with if someone reaches the route
+// directly while connections are closed.
+export const YOUTUBE_CONNECT_DISABLED_MESSAGE: Record<Lang, string> = {
+  en: "Connecting a YouTube channel is temporarily unavailable while our Google app is under review. Check back soon.",
+  es: "Conectar un canal de YouTube no está disponible por ahora mientras Google revisa nuestra app. Vuelve pronto.",
+};
 
 export function isYouTubeConfigured(): boolean {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);

@@ -30,6 +30,7 @@ import { DEFAULT_ARENA_PASSWORD } from "@/lib/arena";
 import { DEFAULT_QUICK_MESSAGES, MAX_QUICK_MESSAGE_LENGTH } from "@/lib/quick-messages";
 import { startggProfileUrl } from "@/lib/startgg-oauth";
 import { listApiTokens } from "@/lib/api-tokens";
+import { YOUTUBE_CONNECT_ENABLED } from "@/lib/youtube-oauth";
 import { ApiTokensPanel } from "@/components/api-tokens-panel";
 import {
   disconnectStartggAction,
@@ -747,16 +748,18 @@ function AppsTab({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardContent className="pt-4">
-          <YouTubeConnectCard
-            connected={youtube}
-            justConnected={youtubeJustConnected}
-            error={youtubeError}
-            lang={lang}
-          />
-        </CardContent>
-      </Card>
+      {(youtube || YOUTUBE_CONNECT_ENABLED) && (
+        <Card>
+          <CardContent className="pt-4">
+            <YouTubeConnectCard
+              connected={youtube}
+              justConnected={youtubeJustConnected}
+              error={youtubeError}
+              lang={lang}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="pt-4">
