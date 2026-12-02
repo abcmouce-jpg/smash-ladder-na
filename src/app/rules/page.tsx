@@ -274,14 +274,21 @@ export default async function RulesPage() {
             everyone else gets a broader region — and a match distance — Same region only, Nearby (~1,250 mi), Extended
             (~3,100 mi, the default), Long-range (~6,200 mi), or Worldwide. You can also set a rating gap — Strict
             (within 50), Close (within 100), Moderate (within 150), Wide (within 300), or Any rating (the default) — and
-            a rematch cooldown — Wait 24, 12, 6, 3, or 1 hour(s), or Anytime (the default). Distance, rating-gap, and
+            a rematch cooldown — Wait 24, 12, 6, 3, or 1 hour, the shortest (and default). Distance, rating-gap, and
             rematch-cooldown settings all require BOTH players&apos; choice to cover the actual difference — widening
-            yours doesn&apos;t override the other side&apos;s narrower one, so a Worldwide/Any rating/Anytime setting
+            yours doesn&apos;t override the other side&apos;s narrower one, so a Worldwide/Any rating/1-hour setting
             still won&apos;t match you with someone who chose Same region only, a Strict rating gap, or a 24-hour
             cooldown. Wired-connection status is self-declared and shown on profiles. There&apos;s also an opt-in
             &quot;only match with wired opponents&quot; toggle — like the others, it&apos;s checked per side: if you
             turn it on, opponents without wired toggled on are excluded, and the same applies if an opponent has it on
             and you don&apos;t.
+          </p>
+          <p>
+            After a set, either player can request a rematch instead of requeueing. Rematches are the one way to play
+            the same opponent back to back, so points earned against that opponent shrink with each repeated result in
+            the run — the first win is worth the full amount, then 75% for the next, and so on. The run totals the same
+            no matter what order the games arrive in (a 4-1 run is worth the same whether the loss comes first, last, or
+            in the middle), and a loss is weighted on the same curve so the two players&apos; changes stay mirrored.
           </p>
           <p>
             Joining the ranked lobby queues you until you&apos;re matched or you leave — your spot stays alive as long

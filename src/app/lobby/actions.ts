@@ -471,7 +471,7 @@ export async function updateMaxRatingGap(maxRatingGap: number | null) {
   revalidatePath("/lobby");
 }
 
-export async function updateRematchCooldown(rematchCooldownHours: number | null) {
+export async function updateRematchCooldown(rematchCooldownHours: number) {
   const userId = await requireUserId();
   await setRematchCooldown(userId, rematchCooldownHours);
   revalidatePath("/lobby");
