@@ -5,13 +5,14 @@ import {
   getActiveLobbyEntry,
   joinLobbyAndTryPair,
   notifyMatchFoundViaDiscord,
+  pairViaChallengeLink,
   retryPairForWaitingUser,
   setMatchRoomCode,
   sweepLobbyPairing,
   touchWaitingLobbyEntry,
   updateLobbyRoomCode,
 } from "@/lib/lobby";
-import { LobbyEntryStatus, UserStatus } from "@/generated/prisma/enums";
+import { LobbyEntryStatus, MatchMode, UserStatus } from "@/generated/prisma/enums";
 import { getRoomHostId } from "@/lib/matches";
 import { startFirstGame, getCurrentGame, pickGameCharacter, CHARACTER_TIMEOUT_MS } from "@/lib/match-games";
 import { blockUser } from "@/lib/blocks";
@@ -570,6 +571,229 @@ describe("createDirectMatch", () => {
   });
 });
 
+describe("pairViaChallengeLink", () => {
+  it("pairs the clicker with a host who is sitting in the queue", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+
+    const result = await pairViaChallengeLink(host.id, clicker.id);
+
+    expect(result).toEqual({ ok: true, matchId: expect.any(String) });
+    const hostEntry = await getActiveLobbyEntry(host.id);
+    const clickerEntry = await getActiveLobbyEntry(clicker.id);
+    expect(hostEntry?.match?.id).toBe(clickerEntry?.match?.id);
+    expect(hostEntry?.match?.player1Id).toBe(host.id);
+    expect(hostEntry?.match?.player2Id).toBe(clicker.id);
+    expect(hostEntry?.match?.pairingMethod).toBe(PairingMethod.MANUAL);
+  });
+
+  it("consumes the host's waiting entry, so the queue can't pair them again", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+
+    await pairViaChallengeLink(host.id, clicker.id);
+
+    const waiting = await prisma.ratingLobbyEntry.findFirst({
+      where: { userId: host.id, status: LobbyEntryStatus.WAITING },
+    });
+    expect(waiting).toBeNull();
+  });
+
+  it("carries the host's mode and practice choice onto the match", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    await joinLobbyAndTryPair(host.id, true);
+
+    const result = await pairViaChallengeLink(host.id, clicker.id);
+
+    expect(result.ok).toBe(true);
+    const match = await prisma.ratingMatch.findFirstOrThrow({ where: { player1Id: host.id } });
+    expect(match.player1IsPracticing).toBe(true);
+    // The clicker never said they were practising — a link must not quietly
+    // turn someone's set into one that doesn't count.
+    expect(match.player2IsPracticing).toBe(false);
+  });
+
+  it("refuses your own link", async () => {
+    const host = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+
+    expect(await pairViaChallengeLink(host.id, host.id)).toEqual({ ok: false, reason: "SELF" });
+  });
+
+  it("refuses when the host is not in the queue", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
+  });
+
+  // The case the whole design turns on: a link pasted in a channel outlives
+  // the sitting it was pasted during, and must do nothing afterwards.
+  it("refuses once the host's entry has lapsed, even though the row is still WAITING", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    await prisma.ratingLobbyEntry.updateMany({
+      where: { userId: host.id, status: LobbyEntryStatus.WAITING },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
+  });
+
+  it("refuses a second clicker once the first one has the match", async () => {
+    const host = await createTestUser();
+    const first = await createTestUser();
+    const second = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+
+    expect((await pairViaChallengeLink(host.id, first.id)).ok).toBe(true);
+    expect(await pairViaChallengeLink(host.id, second.id)).toEqual({ ok: false, reason: "TAKEN" });
+  });
+
+  it("makes exactly one match when two clickers race", async () => {
+    const host = await createTestUser();
+    const a = await createTestUser();
+    const b = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+
+    const results = await Promise.all([pairViaChallengeLink(host.id, a.id), pairViaChallengeLink(host.id, b.id)]);
+
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(await prisma.ratingMatch.count()).toBe(1);
+  });
+
+  it("refuses a blocked pair, in either direction", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    await blockUser(clicker.id, host.id);
+    await joinLobbyAndTryPair(host.id);
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "BLOCKED" });
+  });
+
+  it("refuses a clicker who is already in a match", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    const other = await createTestUser();
+    await prisma.$transaction((tx) => createDirectMatch(tx, clicker.id, other.id, PairingMethod.REMATCH));
+    await joinLobbyAndTryPair(host.id);
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "ALREADY_PLAYING" });
+  });
+
+  it("refuses a banned clicker", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser({ status: UserStatus.BANNED });
+    await joinLobbyAndTryPair(host.id);
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "BANNED" });
+  });
+
+  it("hides a banned host behind the same answer as one who left", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    await prisma.user.update({ where: { id: host.id }, data: { status: UserStatus.BANNED } });
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
+  });
+
+  it("refuses a clicker still serving a timeout cooldown", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser({ queueCooldownUntil: new Date(Date.now() + 5 * 60 * 1000) });
+    await joinLobbyAndTryPair(host.id);
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "QUEUE_COOLDOWN" });
+  });
+
+  it("refuses a clicker who has never set a region", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser({ region: null });
+    await joinLobbyAndTryPair(host.id);
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "NO_REGION" });
+  });
+
+  // The point of reusing canMatch: the link skips the wait for an opponent,
+  // not the rules about who an acceptable one is. Without this, two friends
+  // could arrange any set the queue would have refused.
+  //
+  // The band has to be declared for there to be one — maxRatingGap defaults
+  // to null, meaning any rating, so a 1500 and a 2600 with nothing set is a
+  // pairing the queue allows too, and the link matching it is the rule being
+  // kept rather than broken.
+  it("refuses a pairing the host's own rating band would have refused", async () => {
+    const host = await createTestUser({ rating: 1500, gamesPlayed: 50, maxRatingGap: 300 });
+    const clicker = await createTestUser({ rating: 2600, gamesPlayed: 50 });
+    await joinLobbyAndTryPair(host.id);
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "FILTERS" });
+  });
+
+  it("refuses a rematch inside the cooldown either side has set", async () => {
+    const host = await createTestUser({ rematchCooldownHours: 24 });
+    const clicker = await createTestUser();
+    await createPastMatch(host.id, clicker.id, new Date(Date.now() - 60 * 60 * 1000));
+    await joinLobbyAndTryPair(host.id);
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "FILTERS" });
+  });
+
+  it("refuses a clicker queued in the other mode", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    await joinLobbyAndTryPair(clicker.id, false, null, MatchMode.RANDITTO);
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "MODE_MISMATCH" });
+  });
+
+  it("pairs a clicker who was queued in the same mode, consuming both entries", async () => {
+    const host = await createTestUser({ maxRatingGap: null });
+    const clicker = await createTestUser({ maxRatingGap: null });
+    await joinLobbyAndTryPair(host.id);
+    // Queued second with nobody matchable yet would normally pair them
+    // instantly, so this asserts on the entries rather than the refusal: what
+    // matters is that two live entries both end up spent on one match.
+    await prisma.ratingLobbyEntry.deleteMany({ where: { userId: clicker.id } });
+    await prisma.ratingLobbyEntry.create({
+      data: {
+        userId: clicker.id,
+        status: LobbyEntryStatus.WAITING,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      },
+    });
+
+    const result = await pairViaChallengeLink(host.id, clicker.id);
+
+    expect(result.ok).toBe(true);
+    expect(
+      await prisma.ratingLobbyEntry.count({
+        where: { userId: { in: [host.id, clicker.id] }, status: LobbyEntryStatus.WAITING },
+      }),
+    ).toBe(0);
+  });
+
+  it("refuses while the ladder is between seasons", async () => {
+    const host = await createTestUser();
+    const clicker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    await prisma.season.create({
+      data: {
+        name: "Season 1",
+        startsAt: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000),
+        scheduledEndAt: new Date(Date.now() - 1000),
+      },
+    });
+
+    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "QUEUE_CLOSED" });
+  });
+});
+
 describe("setMatchRoomCode", () => {
   it("lets the assigned host set the room code", async () => {
     const a = await createTestUser();
@@ -796,19 +1020,25 @@ describe("pairing notifications", () => {
     // Cleared immediately before the action, not just set up in beforeEach:
     // these DMs are sent from a deferred, fire-and-forget callback, so one
     // belonging to an earlier test can still be in flight when this one
-    // starts and land on the same spy. Asserting the spy's whole call list
-    // then fails on a DM this test never caused — a flake that showed up
-    // roughly one run in three once there were enough pairing tests ahead of
-    // it. Clearing here makes the assertion about this test's own DMs.
+    // starts and land on the same spy.
     vi.mocked(discordBot.sendDiscordDM).mockClear();
 
     await joinLobbyAndTryPair(b.id);
 
     // The DM runs inside the deferred, fire-and-forget notification callback,
     // so poll until it lands rather than asserting on the very next tick.
+    //
+    // Both players are DMed, rather than *only* these two: an earlier test's
+    // in-flight callback can land after the clear above as easily as before
+    // it, so an assertion on the whole call list fails on a DM this test
+    // never caused — about one run in three once enough pairing tests sit
+    // ahead of it, and the clear alone never did close that window. What this
+    // test is actually about is that a pairing DMs both sides, which an extra
+    // call from somewhere else does not make untrue.
     await vi.waitFor(() => {
-      const dm = vi.mocked(discordBot.sendDiscordDM);
-      expect(dm.mock.calls.map(([discordId]) => discordId).sort()).toEqual([a.discordId, b.discordId].sort());
+      const ids = vi.mocked(discordBot.sendDiscordDM).mock.calls.map(([discordId]) => discordId);
+      expect(ids).toContain(a.discordId);
+      expect(ids).toContain(b.discordId);
     });
   });
 });

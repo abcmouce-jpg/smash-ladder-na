@@ -60,6 +60,7 @@ import { displayRating, queueGames, trackFor } from "@/lib/rating-track";
 import { MatchMode } from "@/generated/prisma/enums";
 import { listMatchComments, isOpponentTyping } from "@/lib/match-comments";
 import { referralLink } from "@/lib/referrals";
+import { challengeLink } from "@/lib/challenge";
 import { CopyButton } from "@/components/copy-button";
 import { MATCH_DISTANCE_PRESETS, MATCH_REGION_GROUPS, REGION_REFERENCE_CITY } from "@/lib/regions";
 import { MATCH_RATING_GAP_PRESETS, didTierUp, getRankTier, isRatingVisible } from "@/lib/rank-tier";
@@ -387,6 +388,26 @@ export default async function LobbyPage() {
                     action={updateLobbyRoomCodeAction}
                     lang={lang}
                   />
+                  {/* The queue can only pair two people who are both sat in
+                      it at the same moment, which at a quiet hour it never
+                      has. This link reaches the ones who are in Discord
+                      instead — and it is live exactly while this entry is,
+                      so pasting it is not a promise anyone has to remember
+                      to take back (see pairViaChallengeLink). */}
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      {tr(lang, {
+                        en: "Paste this in a Discord server: whoever clicks it is matched with you right away. It only works while you're searching.",
+                        es: "Pega esto en un servidor de Discord: quien haga clic se empareja contigo al instante. Solo funciona mientras estés buscando.",
+                      })}
+                    </p>
+                    <div className="mt-2 flex items-center gap-2">
+                      <code className="max-w-full flex-1 truncate rounded-md border border-border bg-muted px-2 py-1 text-xs font-mono">
+                        {challengeLink(session.user.id)}
+                      </code>
+                      <CopyButton text={challengeLink(session.user.id)} />
+                    </div>
+                  </div>
                   <div>
                     <p className="text-xs text-muted-foreground">
                       {tr(lang, {
