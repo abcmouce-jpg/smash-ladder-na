@@ -5,14 +5,16 @@ import {
   getActiveLobbyEntry,
   joinLobbyAndTryPair,
   notifyMatchFoundViaDiscord,
-  pairViaChallengeLink,
+  requestChallenge,
+  respondToChallengeRequest,
   retryPairForWaitingUser,
   setMatchRoomCode,
   sweepLobbyPairing,
+  touchChallengeRequest,
   touchWaitingLobbyEntry,
   updateLobbyRoomCode,
 } from "@/lib/lobby";
-import { LobbyEntryStatus, MatchMode, UserStatus } from "@/generated/prisma/enums";
+import { ChallengeRequestStatus, LobbyEntryStatus, MatchMode, UserStatus } from "@/generated/prisma/enums";
 import { getRoomHostId } from "@/lib/matches";
 import { startFirstGame, getCurrentGame, pickGameCharacter, CHARACTER_TIMEOUT_MS } from "@/lib/match-games";
 import { blockUser } from "@/lib/blocks";
@@ -571,151 +573,134 @@ describe("createDirectMatch", () => {
   });
 });
 
-describe("pairViaChallengeLink", () => {
-  it("pairs the clicker with a host who is sitting in the queue", async () => {
+describe("requestChallenge", () => {
+  it("opens a request the host can answer, and creates no match on its own", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser();
+    const asker = await createTestUser();
     await joinLobbyAndTryPair(host.id);
 
-    const result = await pairViaChallengeLink(host.id, clicker.id);
+    const result = await requestChallenge(host.id, asker.id);
 
-    expect(result).toEqual({ ok: true, matchId: expect.any(String) });
-    const hostEntry = await getActiveLobbyEntry(host.id);
-    const clickerEntry = await getActiveLobbyEntry(clicker.id);
-    expect(hostEntry?.match?.id).toBe(clickerEntry?.match?.id);
-    expect(hostEntry?.match?.player1Id).toBe(host.id);
-    expect(hostEntry?.match?.player2Id).toBe(clicker.id);
-    expect(hostEntry?.match?.pairingMethod).toBe(PairingMethod.MANUAL);
+    expect(result).toEqual({ ok: true, requestId: expect.any(String) });
+    // The whole point of the handshake: the click does not pair anybody.
+    expect(await prisma.ratingMatch.count()).toBe(0);
+    const request = await prisma.challengeRequest.findFirstOrThrow();
+    expect(request.hostId).toBe(host.id);
+    expect(request.requesterId).toBe(asker.id);
+    expect(request.status).toBe(ChallengeRequestStatus.PENDING);
+    // The host is still in the queue and can still be paired normally.
+    expect(await getActiveLobbyEntry(host.id)).toMatchObject({ status: "WAITING" });
   });
 
-  it("consumes the host's waiting entry, so the queue can't pair them again", async () => {
+  it("renews the asker's own request instead of stacking a second one", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser();
+    const asker = await createTestUser();
     await joinLobbyAndTryPair(host.id);
 
-    await pairViaChallengeLink(host.id, clicker.id);
+    const first = await requestChallenge(host.id, asker.id);
+    const second = await requestChallenge(host.id, asker.id);
 
-    const waiting = await prisma.ratingLobbyEntry.findFirst({
-      where: { userId: host.id, status: LobbyEntryStatus.WAITING },
-    });
-    expect(waiting).toBeNull();
-  });
-
-  it("carries the host's mode and practice choice onto the match", async () => {
-    const host = await createTestUser();
-    const clicker = await createTestUser();
-    await joinLobbyAndTryPair(host.id, true);
-
-    const result = await pairViaChallengeLink(host.id, clicker.id);
-
-    expect(result.ok).toBe(true);
-    const match = await prisma.ratingMatch.findFirstOrThrow({ where: { player1Id: host.id } });
-    expect(match.player1IsPracticing).toBe(true);
-    // The clicker never said they were practising — a link must not quietly
-    // turn someone's set into one that doesn't count.
-    expect(match.player2IsPracticing).toBe(false);
+    expect(first).toEqual(second);
+    expect(await prisma.challengeRequest.count()).toBe(1);
   });
 
   it("refuses your own link", async () => {
     const host = await createTestUser();
     await joinLobbyAndTryPair(host.id);
 
-    expect(await pairViaChallengeLink(host.id, host.id)).toEqual({ ok: false, reason: "SELF" });
+    expect(await requestChallenge(host.id, host.id)).toEqual({ ok: false, reason: "SELF" });
   });
 
   it("refuses when the host is not in the queue", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser();
+    const asker = await createTestUser();
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
   });
 
   // The case the whole design turns on: a link pasted in a channel outlives
   // the sitting it was pasted during, and must do nothing afterwards.
   it("refuses once the host's entry has lapsed, even though the row is still WAITING", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser();
+    const asker = await createTestUser();
     await joinLobbyAndTryPair(host.id);
     await prisma.ratingLobbyEntry.updateMany({
       where: { userId: host.id, status: LobbyEntryStatus.WAITING },
       data: { expiresAt: new Date(Date.now() - 1000) },
     });
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
   });
 
-  it("refuses a second clicker once the first one has the match", async () => {
+  it("refuses when the host is already in a match", async () => {
     const host = await createTestUser();
-    const first = await createTestUser();
-    const second = await createTestUser();
+    const asker = await createTestUser();
+    const other = await createTestUser();
     await joinLobbyAndTryPair(host.id);
+    await prisma.$transaction((tx) => createDirectMatch(tx, host.id, other.id, PairingMethod.REMATCH));
 
-    expect((await pairViaChallengeLink(host.id, first.id)).ok).toBe(true);
-    expect(await pairViaChallengeLink(host.id, second.id)).toEqual({ ok: false, reason: "TAKEN" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "TAKEN" });
   });
 
-  it("makes exactly one match when two clickers race", async () => {
+  it("refuses an asker who is already in a match", async () => {
     const host = await createTestUser();
-    const a = await createTestUser();
-    const b = await createTestUser();
+    const asker = await createTestUser();
+    const other = await createTestUser();
+    await prisma.$transaction((tx) => createDirectMatch(tx, asker.id, other.id, PairingMethod.REMATCH));
     await joinLobbyAndTryPair(host.id);
 
-    const results = await Promise.all([pairViaChallengeLink(host.id, a.id), pairViaChallengeLink(host.id, b.id)]);
-
-    expect(results.filter((result) => result.ok)).toHaveLength(1);
-    expect(await prisma.ratingMatch.count()).toBe(1);
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "ALREADY_PLAYING" });
   });
 
   it("refuses a blocked pair, in either direction", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser();
-    await blockUser(clicker.id, host.id);
+    const asker = await createTestUser();
+    await blockUser(asker.id, host.id);
     await joinLobbyAndTryPair(host.id);
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "BLOCKED" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "BLOCKED" });
   });
 
-  it("refuses a clicker who is already in a match", async () => {
+  it("refuses a banned asker", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser();
-    const other = await createTestUser();
-    await prisma.$transaction((tx) => createDirectMatch(tx, clicker.id, other.id, PairingMethod.REMATCH));
+    const asker = await createTestUser({ status: UserStatus.BANNED });
     await joinLobbyAndTryPair(host.id);
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "ALREADY_PLAYING" });
-  });
-
-  it("refuses a banned clicker", async () => {
-    const host = await createTestUser();
-    const clicker = await createTestUser({ status: UserStatus.BANNED });
-    await joinLobbyAndTryPair(host.id);
-
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "BANNED" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "BANNED" });
   });
 
   it("hides a banned host behind the same answer as one who left", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser();
+    const asker = await createTestUser();
     await joinLobbyAndTryPair(host.id);
     await prisma.user.update({ where: { id: host.id }, data: { status: UserStatus.BANNED } });
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "NOT_QUEUED" });
   });
 
-  it("refuses a clicker still serving a timeout cooldown", async () => {
+  it("refuses an asker still serving a timeout cooldown", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser({ queueCooldownUntil: new Date(Date.now() + 5 * 60 * 1000) });
+    const asker = await createTestUser({ queueCooldownUntil: new Date(Date.now() + 5 * 60 * 1000) });
     await joinLobbyAndTryPair(host.id);
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "QUEUE_COOLDOWN" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "QUEUE_COOLDOWN" });
   });
 
-  it("refuses a clicker who has never set a region", async () => {
+  it("refuses an asker who has never set a region", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser({ region: null });
+    const asker = await createTestUser({ region: null });
     await joinLobbyAndTryPair(host.id);
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "NO_REGION" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "NO_REGION" });
+  });
+
+  it("refuses an asker queued in the other mode", async () => {
+    const host = await createTestUser();
+    const asker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    await joinLobbyAndTryPair(asker.id, false, null, MatchMode.RANDITTO);
+
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "MODE_MISMATCH" });
   });
 
   // The point of reusing canMatch: the link skips the wait for an opponent,
@@ -728,59 +713,24 @@ describe("pairViaChallengeLink", () => {
   // kept rather than broken.
   it("refuses a pairing the host's own rating band would have refused", async () => {
     const host = await createTestUser({ rating: 1500, gamesPlayed: 50, maxRatingGap: 300 });
-    const clicker = await createTestUser({ rating: 2600, gamesPlayed: 50 });
+    const asker = await createTestUser({ rating: 2600, gamesPlayed: 50 });
     await joinLobbyAndTryPair(host.id);
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "FILTERS" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "FILTERS" });
   });
 
   it("refuses a rematch inside the cooldown either side has set", async () => {
     const host = await createTestUser({ rematchCooldownHours: 24 });
-    const clicker = await createTestUser();
-    await createPastMatch(host.id, clicker.id, new Date(Date.now() - 60 * 60 * 1000));
+    const asker = await createTestUser();
+    await createPastMatch(host.id, asker.id, new Date(Date.now() - 60 * 60 * 1000));
     await joinLobbyAndTryPair(host.id);
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "FILTERS" });
-  });
-
-  it("refuses a clicker queued in the other mode", async () => {
-    const host = await createTestUser();
-    const clicker = await createTestUser();
-    await joinLobbyAndTryPair(host.id);
-    await joinLobbyAndTryPair(clicker.id, false, null, MatchMode.RANDITTO);
-
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "MODE_MISMATCH" });
-  });
-
-  it("pairs a clicker who was queued in the same mode, consuming both entries", async () => {
-    const host = await createTestUser({ maxRatingGap: null });
-    const clicker = await createTestUser({ maxRatingGap: null });
-    await joinLobbyAndTryPair(host.id);
-    // Queued second with nobody matchable yet would normally pair them
-    // instantly, so this asserts on the entries rather than the refusal: what
-    // matters is that two live entries both end up spent on one match.
-    await prisma.ratingLobbyEntry.deleteMany({ where: { userId: clicker.id } });
-    await prisma.ratingLobbyEntry.create({
-      data: {
-        userId: clicker.id,
-        status: LobbyEntryStatus.WAITING,
-        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
-      },
-    });
-
-    const result = await pairViaChallengeLink(host.id, clicker.id);
-
-    expect(result.ok).toBe(true);
-    expect(
-      await prisma.ratingLobbyEntry.count({
-        where: { userId: { in: [host.id, clicker.id] }, status: LobbyEntryStatus.WAITING },
-      }),
-    ).toBe(0);
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "FILTERS" });
   });
 
   it("refuses while the ladder is between seasons", async () => {
     const host = await createTestUser();
-    const clicker = await createTestUser();
+    const asker = await createTestUser();
     await joinLobbyAndTryPair(host.id);
     await prisma.season.create({
       data: {
@@ -790,7 +740,162 @@ describe("pairViaChallengeLink", () => {
       },
     });
 
-    expect(await pairViaChallengeLink(host.id, clicker.id)).toEqual({ ok: false, reason: "QUEUE_CLOSED" });
+    expect(await requestChallenge(host.id, asker.id)).toEqual({ ok: false, reason: "QUEUE_CLOSED" });
+  });
+});
+
+describe("respondToChallengeRequest", () => {
+  async function openRequest() {
+    const host = await createTestUser();
+    const asker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    const request = await requestChallenge(host.id, asker.id);
+    if (!request.ok) throw new Error(`fixture failed: ${request.reason}`);
+    return { host, asker, requestId: request.requestId };
+  }
+
+  it("creates the match when the host accepts", async () => {
+    const { host, asker, requestId } = await openRequest();
+
+    const result = await respondToChallengeRequest(host.id, requestId, true);
+
+    expect(result).toEqual({ ok: true, matchId: expect.any(String) });
+    const hostEntry = await getActiveLobbyEntry(host.id);
+    const askerEntry = await getActiveLobbyEntry(asker.id);
+    expect(hostEntry?.match?.id).toBe(askerEntry?.match?.id);
+    expect(hostEntry?.match?.player1Id).toBe(host.id);
+    expect(hostEntry?.match?.player2Id).toBe(asker.id);
+    expect(hostEntry?.match?.pairingMethod).toBe(PairingMethod.MANUAL);
+    const request = await prisma.challengeRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect(request.status).toBe(ChallengeRequestStatus.ACCEPTED);
+    expect(request.matchId).toBe(hostEntry?.match?.id);
+  });
+
+  it("consumes the host's waiting entry, so the queue can't pair them again", async () => {
+    const { host, requestId } = await openRequest();
+
+    await respondToChallengeRequest(host.id, requestId, true);
+
+    expect(await prisma.ratingLobbyEntry.count({ where: { userId: host.id, status: LobbyEntryStatus.WAITING } })).toBe(
+      0,
+    );
+  });
+
+  it("records a decline and creates nothing", async () => {
+    const { host, requestId } = await openRequest();
+
+    expect(await respondToChallengeRequest(host.id, requestId, false)).toEqual({ ok: true, matchId: null });
+
+    expect(await prisma.ratingMatch.count()).toBe(0);
+    const request = await prisma.challengeRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect(request.status).toBe(ChallengeRequestStatus.DECLINED);
+    expect(request.decidedAt).not.toBeNull();
+    // Declining is not leaving the queue.
+    expect(await getActiveLobbyEntry(host.id)).toMatchObject({ status: "WAITING" });
+  });
+
+  it("refuses an answer from anyone but the host", async () => {
+    const { asker, requestId } = await openRequest();
+
+    expect(await respondToChallengeRequest(asker.id, requestId, true)).toEqual({
+      ok: false,
+      reason: "REQUEST_GONE",
+    });
+  });
+
+  it("answers a request only once", async () => {
+    const { host, requestId } = await openRequest();
+
+    expect((await respondToChallengeRequest(host.id, requestId, true)).ok).toBe(true);
+    expect(await respondToChallengeRequest(host.id, requestId, true)).toEqual({
+      ok: false,
+      reason: "REQUEST_GONE",
+    });
+    expect(await prisma.ratingMatch.count()).toBe(1);
+  });
+
+  // The asker's presence, expressed the same way the host's is. A request
+  // nobody is renewing any more is one its author has walked away from.
+  it("refuses an expired request and retires it", async () => {
+    const { host, requestId } = await openRequest();
+    await prisma.challengeRequest.update({
+      where: { id: requestId },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+
+    expect(await respondToChallengeRequest(host.id, requestId, true)).toEqual({
+      ok: false,
+      reason: "REQUEST_GONE",
+    });
+    const request = await prisma.challengeRequest.findUniqueOrThrow({ where: { id: requestId } });
+    expect(request.status).toBe(ChallengeRequestStatus.EXPIRED);
+    expect(await prisma.ratingMatch.count()).toBe(0);
+  });
+
+  // The host's yes is a yes to the match as it stands when they give it, not
+  // as it stood when the request arrived.
+  it("re-checks the rules at the answer, not only at the ask", async () => {
+    const { host, asker, requestId } = await openRequest();
+    await blockUser(asker.id, host.id);
+
+    expect(await respondToChallengeRequest(host.id, requestId, true)).toEqual({ ok: false, reason: "BLOCKED" });
+    expect(await prisma.ratingMatch.count()).toBe(0);
+  });
+
+  it("reports a host the queue paired in the meantime as taken", async () => {
+    const { host, requestId } = await openRequest();
+    const other = await createTestUser();
+    await prisma.$transaction((tx) => createDirectMatch(tx, host.id, other.id, PairingMethod.REMATCH));
+
+    expect(await respondToChallengeRequest(host.id, requestId, true)).toEqual({ ok: false, reason: "TAKEN" });
+  });
+
+  it("retires the host's other asks once one is accepted", async () => {
+    const host = await createTestUser();
+    const first = await createTestUser();
+    const second = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    const accepted = await requestChallenge(host.id, first.id);
+    const other = await requestChallenge(host.id, second.id);
+    if (!accepted.ok || !other.ok) throw new Error("fixture failed");
+
+    await respondToChallengeRequest(host.id, accepted.requestId, true);
+
+    const leftover = await prisma.challengeRequest.findUniqueOrThrow({ where: { id: other.requestId } });
+    expect(leftover.status).toBe(ChallengeRequestStatus.EXPIRED);
+  });
+});
+
+describe("touchChallengeRequest", () => {
+  it("pushes an unanswered request's deadline forward", async () => {
+    const host = await createTestUser();
+    const asker = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    const request = await requestChallenge(host.id, asker.id);
+    if (!request.ok) throw new Error("fixture failed");
+    const before = new Date(Date.now() - 30 * 1000);
+    await prisma.challengeRequest.update({ where: { id: request.requestId }, data: { expiresAt: before } });
+
+    await touchChallengeRequest(asker.id, request.requestId);
+
+    const renewed = await prisma.challengeRequest.findUniqueOrThrow({ where: { id: request.requestId } });
+    expect(renewed.expiresAt.getTime()).toBeGreaterThan(before.getTime());
+  });
+
+  it("does nothing for anyone but the asker", async () => {
+    const host = await createTestUser();
+    const asker = await createTestUser();
+    const stranger = await createTestUser();
+    await joinLobbyAndTryPair(host.id);
+    const request = await requestChallenge(host.id, asker.id);
+    if (!request.ok) throw new Error("fixture failed");
+    const pinned = new Date(Date.now() - 30 * 1000);
+    await prisma.challengeRequest.update({ where: { id: request.requestId }, data: { expiresAt: pinned } });
+
+    await touchChallengeRequest(stranger.id, request.requestId);
+
+    const unchanged = await prisma.challengeRequest.findUniqueOrThrow({ where: { id: request.requestId } });
+    expect(unchanged.expiresAt.getTime()).toBe(pinned.getTime());
   });
 });
 

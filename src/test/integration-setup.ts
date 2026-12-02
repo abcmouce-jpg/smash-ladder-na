@@ -10,6 +10,7 @@ beforeEach(async () => {
   await prisma.matchComment.deleteMany();
   await prisma.conductReport.deleteMany();
   await prisma.connectionReport.deleteMany();
+  await prisma.challengeRequest.deleteMany();
   await prisma.ratingMatch.deleteMany();
   await prisma.ratingLobbyEntry.deleteMany();
   await prisma.seasonStanding.deleteMany();

@@ -17,7 +17,11 @@ import { getCharacterUsage, getHeadToHead } from "@/lib/players";
 import { isRatingVisible, PROVISIONAL_GAMES_THRESHOLD } from "@/lib/rank-tier";
 import { MatchMode } from "@/generated/prisma/enums";
 import { SITE_NAME } from "@/lib/site";
-import { acceptChallengeAction } from "./actions";
+import { ChallengeRefresher } from "@/components/challenge-refresher";
+import { getOwnChallengeRequest } from "@/lib/challenge";
+import { touchChallengeRequest } from "@/lib/lobby";
+import { ChallengeRequestStatus } from "@/generated/prisma/enums";
+import { cancelChallengeRequestAction, requestChallengeAction } from "./actions";
 
 // Deliberately timeless, because this is the text Discord caches.
 //
@@ -127,6 +131,11 @@ function refusalText(reason: ChallengeRefusal | "SIGN_IN", host: ChallengeHost, 
         en: "Pick your region in Settings first — matchmaking here goes by distance.",
         es: "Elige tu región en Ajustes primero — aquí el emparejamiento va por distancia.",
       });
+    case "REQUEST_GONE":
+      return tr(lang, {
+        en: "That request is no longer open — ask again if you're both still around.",
+        es: "Esa solicitud ya no está abierta — pídelo otra vez si ambos siguen por aquí.",
+      });
     case "FILTERS":
       return tr(lang, {
         en: "Your settings and theirs don't allow this match — the rating gap, the distance, the wired requirement, or a rematch cooldown from a set you two already played.",
@@ -147,6 +156,7 @@ const REFUSALS: readonly (ChallengeRefusal | "SIGN_IN")[] = [
   "QUEUE_COOLDOWN",
   "MODE_MISMATCH",
   "NO_REGION",
+  "REQUEST_GONE",
   "FILTERS",
 ] as const;
 
@@ -169,10 +179,18 @@ export default async function ChallengePage({
   // clicker, the two players' own record against each other. The host sees
   // the same about whoever accepts, from the lobby, the moment the match
   // exists.
-  const [characters, headToHead] = await Promise.all([
+  const [characters, headToHead, own] = await Promise.all([
     getCharacterUsage(host.id),
     viewerId && viewerId !== host.id ? getHeadToHead(viewerId, host.id) : Promise.resolve(null),
+    viewerId && viewerId !== host.id ? getOwnChallengeRequest(viewerId, host.id) : Promise.resolve(null),
   ]);
+
+  // Renewed from the render, which the refresher below drives on a poll — the
+  // same arrangement the lobby page has with touchWaitingLobbyEntry. This is
+  // the asker's "still here", and the host cannot accept a request that has
+  // stopped being renewed.
+  const pending = own?.status === ChallengeRequestStatus.PENDING && own.expiresAt > new Date() ? own : null;
+  if (viewerId && pending) await touchChallengeRequest(viewerId, pending.id);
 
   const isHost = viewerId === host.id;
   const live = !!host.liveEntry;
@@ -271,8 +289,8 @@ export default async function ChallengePage({
               {modeBadges(host, lang)}
               <p className="text-sm text-muted-foreground">
                 {tr(lang, {
-                  en: "Accepting creates the match immediately, for both of you. It's a rated set unless a badge above says otherwise.",
-                  es: "Al aceptar se crea la partida de inmediato para los dos. Cuenta para el rating salvo que una etiqueta de arriba diga lo contrario.",
+                  en: "Ask, and the match starts as soon as they accept. It's a rated set unless a badge above says otherwise.",
+                  es: "Pide la partida y empieza en cuanto acepten. Cuenta para el rating salvo que una etiqueta de arriba diga lo contrario.",
                 })}
               </p>
             </div>
@@ -301,16 +319,64 @@ export default async function ChallengePage({
                 <CopyButton text={link} />
               </div>
             </div>
-          ) : viewerId ? (
-            <form action={acceptChallengeAction}>
-              <input type="hidden" name="hostId" value={host.id} />
-              <Button type="submit" size="lg" className="w-full" disabled={!live}>
-                <Swords className="size-4" />
-                {live
-                  ? tr(lang, { en: "Accept and play now", es: "Aceptar y jugar ahora" })
-                  : tr(lang, { en: "Not searching right now", es: "No está buscando ahora" })}
+          ) : viewerId && pending ? (
+            <div className="flex flex-col gap-3 border-t border-border pt-4">
+              <p className="flex items-center gap-2 text-sm font-medium text-foreground">
+                <Loader2 className="size-4 animate-spin text-primary" />
+                {tr(lang, {
+                  en: `Asked — waiting for ${host.username} to accept.`,
+                  es: `Solicitud enviada — esperando que ${host.username} acepte.`,
+                })}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {tr(lang, {
+                  en: "They can see the same about you as you can see about them. Keep this page open — the request lapses if you leave.",
+                  es: "Ellos ven lo mismo de ti que tú de ellos. Deja esta página abierta — la solicitud caduca si te vas.",
+                })}
+              </p>
+              <form action={cancelChallengeRequestAction}>
+                <input type="hidden" name="hostId" value={host.id} />
+                <input type="hidden" name="requestId" value={pending.id} />
+                <Button type="submit" variant="outline">
+                  {tr(lang, { en: "Cancel request", es: "Cancelar solicitud" })}
+                </Button>
+              </form>
+              <ChallengeRefresher />
+            </div>
+          ) : viewerId && own?.status === ChallengeRequestStatus.ACCEPTED ? (
+            <Link href="/lobby" className="border-t border-border pt-4">
+              <Button size="lg" className="w-full">
+                {tr(lang, { en: "They accepted — go to the match", es: "Aceptó — ve a la partida" })}
               </Button>
-            </form>
+            </Link>
+          ) : viewerId ? (
+            <div className="flex flex-col gap-2">
+              {own?.status === ChallengeRequestStatus.DECLINED && (
+                <p className="text-sm text-muted-foreground">
+                  {tr(lang, {
+                    en: `${host.username} passed on that one.`,
+                    es: `${host.username} no aceptó esa.`,
+                  })}
+                </p>
+              )}
+              <form action={requestChallengeAction}>
+                <input type="hidden" name="hostId" value={host.id} />
+                <Button type="submit" size="lg" className="w-full" disabled={!live}>
+                  <Swords className="size-4" />
+                  {live
+                    ? tr(lang, { en: "Ask for a match", es: "Pedir una partida" })
+                    : tr(lang, { en: "Not searching right now", es: "No está buscando ahora" })}
+                </Button>
+              </form>
+              {live && (
+                <p className="text-xs text-muted-foreground">
+                  {tr(lang, {
+                    en: "They have to accept before the match is created — they see your rating, characters and record against them, the same as you see theirs.",
+                    es: "Tienen que aceptar antes de crear la partida — ven tu rating, personajes e historial contra ellos, igual que tú ves los suyos.",
+                  })}
+                </p>
+              )}
+            </div>
           ) : (
             <form
               action={async () => {

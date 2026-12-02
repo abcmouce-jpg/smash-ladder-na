@@ -2,7 +2,14 @@ import { after } from "next/server";
 import { asLang, type Lang } from "@/lib/lang";
 import { prisma, TX_OPTIONS, withTransientRetry } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
-import { LobbyEntryStatus, MatchMode, MatchStatus, PairingMethod, UserStatus } from "@/generated/prisma/enums";
+import {
+  ChallengeRequestStatus,
+  LobbyEntryStatus,
+  MatchMode,
+  MatchStatus,
+  PairingMethod,
+  UserStatus,
+} from "@/generated/prisma/enums";
 import { getLatestMatchForUser, getRoomHostId, getUnresolvedMatchForUser } from "@/lib/matches";
 import { regionReachAllows, regionReachFilter } from "@/lib/regions";
 import { blockPairKey, getAllBlockedPairKeys, getBlockedEitherWayIds } from "@/lib/blocks";
@@ -958,32 +965,38 @@ export async function createDirectMatch(
   return match;
 }
 
-// Why a challenge link pairs the way it does.
+// Why a challenge link takes two yeses, not one.
 //
-// A player pastes their own link (see src/app/vs/[id]) into a Discord server
-// and whoever clicks it is put straight into a match with them. Every other
-// pairing path needs both players sitting in the queue at the same moment,
-// which a thin queue at an off hour simply never has — this one reaches the
-// people who are in Discord but not on the site.
+// A player pastes their own link (see src/app/vs/[id]) wherever their people
+// are, and someone there asks them for a match. Every other pairing path
+// needs both players sitting in the queue at the same moment, which a thin
+// queue at an off hour never has — this one reaches the people who are in
+// Discord but not on the site.
 //
-// Both sides consent and neither consent is implied by the link alone. The
-// host's is their own live WAITING entry: a queue entry means "pair me with
-// someone right now", the lobby page's poll keeps renewing it (see
-// touchWaitingLobbyEntry) and it lapses LOBBY_ENTRY_TTL_MS after those polls
-// stop, so a pasted link only does anything while its author is actually sat
-// in the queue waiting. A link that outlives the entry is inert — which is
-// what stops a day-old paste in some channel from dropping a player who
-// walked away hours ago into a rated set they would then lose on the
-// no-report clock. The accepter's consent is the click.
+// The click cannot be the whole of it. Whoever opens the link has the host's
+// page in front of them: rating, the characters they actually play, and the
+// two players' own record against each other. The host cannot see who is
+// about to click. Pairing on the click alone would hand one side a free pick
+// of opponent — find someone whose record against you is good, wait for their
+// link to go live, take the set — while the other side only learns who it was
+// once the match existed. So the click opens a request, the host answers it
+// with the same information in front of them, and neither player ends up in a
+// set the other one picked for them.
+//
+// Both sides also have to be present, and neither presence is assumed. The
+// host's is their own live WAITING entry, renewed by the lobby page's poll and
+// lapsing LOBBY_ENTRY_TTL_MS after those polls stop. The asker's is the
+// request itself, renewed by their page's poll on the same principle (see
+// CHALLENGE_REQUEST_TTL_MS). A link that outlives either of them does
+// nothing, which is what stops a day-old paste in some channel from dropping
+// a player who left hours ago into a rated set they would lose on the
+// no-report clock.
 //
 // Every filter the queue would have applied still applies, deliberately: the
-// link skips the wait for an opponent, not the rules about who is an
-// acceptable one. So it cannot arrange a set the queue would have refused —
-// a blocked pair, the same two players farming each other inside their
-// rematch cooldown, a 2400 feeding a 1200 — which is what makes it safe to
-// hand out a URL that anyone at all can click. A refusal names which rule
-// said no, since the accepter can't see the host's settings and would
-// otherwise just get a dead button.
+// link skips the wait for an opponent, not the rules about who an acceptable
+// one is. They are checked twice — when the request is made, so an impossible
+// match is refused before the host is bothered with it, and again when the
+// host accepts, because anything can have changed in between.
 export type ChallengeRefusal =
   | "SELF"
   | "QUEUE_CLOSED"
@@ -995,13 +1008,18 @@ export type ChallengeRefusal =
   | "MODE_MISMATCH"
   | "NO_REGION"
   | "FILTERS"
-  | "TAKEN";
+  | "TAKEN"
+  | "REQUEST_GONE";
 
-// Everything canMatch judges a side on, plus the three columns the checks
-// around it read. Same list as the join path's own select (see
-// joinLobbyAndTryPair) — read for both players here rather than one, because
-// canMatch judges a pair and the host's settings count for exactly as much
-// as the accepter's.
+// How long an unanswered request stays answerable. Short on purpose: it says
+// "I am at my keyboard right now, asking", and the asker's own page pushes it
+// forward every poll for as long as they are actually there.
+export const CHALLENGE_REQUEST_TTL_MS = 90 * 1000;
+
+// Everything canMatch judges a side on, plus the columns the checks around it
+// read. Same list as the join path's own select (see joinLobbyAndTryPair),
+// read for both players rather than one: canMatch judges a pair, and the
+// host's settings count for exactly as much as the asker's.
 const CHALLENGE_CANDIDATE_SELECT = {
   region: true,
   maxMatchDistanceKm: true,
@@ -1021,123 +1039,215 @@ const CHALLENGE_CANDIDATE_SELECT = {
   queueCooldownUntil: true,
 } as const;
 
-export async function pairViaChallengeLink(
-  hostId: string,
-  accepterId: string,
-): Promise<{ ok: true; matchId: string } | { ok: false; reason: ChallengeRefusal }> {
-  if (hostId === accepterId) return { ok: false, reason: "SELF" };
-  if (await isQueueClosed()) return { ok: false, reason: "QUEUE_CLOSED" };
+// The one set of rules, run at both ends of the handshake. Returns the two
+// sides when it passes, so the caller that pairs does not read them again.
+async function challengeEligibility(hostId: string, requesterId: string) {
+  if (hostId === requesterId) return { ok: false as const, reason: "SELF" as const };
+  if (await isQueueClosed()) return { ok: false as const, reason: "QUEUE_CLOSED" as const };
 
   const now = new Date();
   const liveEntry = { status: LobbyEntryStatus.WAITING, expiresAt: { gt: now } } as const;
-  const [hostEntry, accepterEntry, host, accepter, blockedIds, recentOpponents, hostInMatch, accepterInMatch] =
+  const [hostEntry, requesterEntry, host, requester, blockedIds, recentOpponents, hostInMatch, requesterInMatch] =
     await Promise.all([
       prisma.ratingLobbyEntry.findFirst({ where: { userId: hostId, ...liveEntry } }),
-      prisma.ratingLobbyEntry.findFirst({ where: { userId: accepterId, ...liveEntry } }),
+      prisma.ratingLobbyEntry.findFirst({ where: { userId: requesterId, ...liveEntry } }),
       prisma.user.findUnique({ where: { id: hostId }, select: CHALLENGE_CANDIDATE_SELECT }),
-      prisma.user.findUnique({ where: { id: accepterId }, select: CHALLENGE_CANDIDATE_SELECT }),
-      getBlockedEitherWayIds(accepterId),
-      getRecentOpponentTimestamps(accepterId),
+      prisma.user.findUnique({ where: { id: requesterId }, select: CHALLENGE_CANDIDATE_SELECT }),
+      getBlockedEitherWayIds(requesterId),
+      getRecentOpponentTimestamps(requesterId),
       getUnresolvedMatchForUser(hostId),
-      getUnresolvedMatchForUser(accepterId),
+      getUnresolvedMatchForUser(requesterId),
     ]);
 
-  if (!host || !accepter) return { ok: false, reason: "NOT_QUEUED" };
-  if (accepter.status === UserStatus.BANNED) return { ok: false, reason: "BANNED" };
+  if (!host || !requester) return { ok: false as const, reason: "NOT_QUEUED" as const };
+  if (requester.status === UserStatus.BANNED) return { ok: false as const, reason: "BANNED" as const };
   // A player banned mid-wait keeps a WAITING row until something sweeps it,
   // and every other pairing path excludes them explicitly for that reason —
   // this must not become the one that still matches against them. Reported as
   // NOT_QUEUED rather than BANNED: whether someone else is banned is not the
-  // clicker's business.
-  if (host.status === UserStatus.BANNED) return { ok: false, reason: "NOT_QUEUED" };
+  // asker's business.
+  if (host.status === UserStatus.BANNED) return { ok: false as const, reason: "NOT_QUEUED" as const };
   // Checked ahead of the host's entry, because this is the ordinary way a
-  // pasted link runs out: somebody — another clicker, or the queue itself —
-  // got them first, and "taken" is what that is from here. Leaving it to the
-  // entry check below would have reported it as them having left the queue.
-  if (hostInMatch) return { ok: false, reason: "TAKEN" };
-  if (accepterInMatch) return { ok: false, reason: "ALREADY_PLAYING" };
-  if (!hostEntry) return { ok: false, reason: "NOT_QUEUED" };
-  if (blockedIds.includes(hostId)) return { ok: false, reason: "BLOCKED" };
-  if (accepter.queueCooldownUntil && accepter.queueCooldownUntil > now) {
-    return { ok: false, reason: "QUEUE_COOLDOWN" };
+  // pasted link runs out: somebody — another asker, or the queue itself — got
+  // them first, and "taken" is what that is from here.
+  if (hostInMatch) return { ok: false as const, reason: "TAKEN" as const };
+  if (requesterInMatch) return { ok: false as const, reason: "ALREADY_PLAYING" as const };
+  if (!hostEntry) return { ok: false as const, reason: "NOT_QUEUED" as const };
+  if (blockedIds.includes(hostId)) return { ok: false as const, reason: "BLOCKED" as const };
+  if (requester.queueCooldownUntil && requester.queueCooldownUntil > now) {
+    return { ok: false as const, reason: "QUEUE_COOLDOWN" as const };
   }
-  // Modes are separate queues. Without this, an accepter already waiting in
-  // the other one gets pulled across it by their own click (the mismatch
+  // Modes are separate queues. Without this, an asker already waiting in the
+  // other one gets pulled across it by their own click (the mismatch
   // sweepLobbyPairing guards against from the other direction).
-  if (accepterEntry && accepterEntry.mode !== hostEntry.mode) return { ok: false, reason: "MODE_MISMATCH" };
+  if (requesterEntry && requesterEntry.mode !== hostEntry.mode) {
+    return { ok: false as const, reason: "MODE_MISMATCH" as const };
+  }
   // Region gates joining only where the instance matches on distance; see
   // retryPairForWaitingUser, which bails on the same condition. Its own
-  // refusal rather than one more FILTERS, because it is the one a clicker can
+  // refusal rather than one more FILTERS, because it is the one an asker can
   // actually fix — and the people arriving from a pasted link are exactly the
   // brand-new accounts that have never been to Settings.
-  if (DISTANCE_MATCHMAKING && !accepter.region) return { ok: false, reason: "NO_REGION" };
+  if (DISTANCE_MATCHMAKING && !requester.region) return { ok: false as const, reason: "NO_REGION" as const };
 
-  // The accepter usually has no entry of their own — they came from a link,
-  // not the queue — so their side is a non-practising entrant on the host's
-  // mode, joining now. An accepter who *was* queued keeps their own choices.
-  const accepterSide = {
-    userId: accepterId,
-    isPracticing: accepterEntry?.isPracticing ?? false,
+  // The asker usually has no entry of their own — they came from a link, not
+  // the queue — so their side is a non-practising entrant on the host's mode,
+  // joining now. An asker who *was* queued keeps their own choices.
+  const requesterSide = {
+    userId: requesterId,
+    id: requesterEntry?.id ?? null,
+    isPracticing: requesterEntry?.isPracticing ?? false,
     mode: hostEntry.mode,
-    joinedAt: accepterEntry?.joinedAt ?? now,
-    existingRoomCode: accepterEntry?.existingRoomCode ?? null,
+    joinedAt: requesterEntry?.joinedAt ?? now,
+    existingRoomCode: requesterEntry?.existingRoomCode ?? null,
   };
   if (
     !canMatch(
       { ...host, mode: hostEntry.mode, isPracticing: hostEntry.isPracticing },
-      { ...accepter, mode: accepterSide.mode, isPracticing: accepterSide.isPracticing },
+      { ...requester, mode: requesterSide.mode, isPracticing: requesterSide.isPracticing },
       recentOpponents.get(hostId),
       // The host's own wait widens their filters exactly as it does in the
-      // queue — they have been sitting there for it. The accepter's is zero
+      // queue — they have been sitting there for it. The asker's is zero
       // unless they were queued too: one click is not a wait.
-      { a: now.getTime() - hostEntry.joinedAt.getTime(), b: now.getTime() - accepterSide.joinedAt.getTime() },
+      { a: now.getTime() - hostEntry.joinedAt.getTime(), b: now.getTime() - requesterSide.joinedAt.getTime() },
     ) ||
     !practiceMatchAllowed(
       { isPracticing: hostEntry.isPracticing, avoidPracticeOpponents: host.avoidPracticeOpponents },
-      { isPracticing: accepterSide.isPracticing, avoidPracticeOpponents: accepter.avoidPracticeOpponents },
+      { isPracticing: requesterSide.isPracticing, avoidPracticeOpponents: requester.avoidPracticeOpponents },
     )
   ) {
-    return { ok: false, reason: "FILTERS" };
+    return { ok: false as const, reason: "FILTERS" as const };
   }
 
+  return { ok: true as const, now, hostId, hostEntry, requesterSide };
+}
+
+// The asker's half: opens a request the host can answer. Runs the full rule
+// set first, so a match the queue would never have made is refused here
+// rather than after the host has already said yes to it.
+export async function requestChallenge(
+  hostId: string,
+  requesterId: string,
+): Promise<{ ok: true; requestId: string } | { ok: false; reason: ChallengeRefusal }> {
+  const eligible = await challengeEligibility(hostId, requesterId);
+  if (!eligible.ok) return eligible;
+
+  const expiresAt = new Date(eligible.now.getTime() + CHALLENGE_REQUEST_TTL_MS);
+  // One live row per pair, which the partial unique index also enforces: a
+  // double-clicked ask should renew the request the host is looking at, not
+  // stack a second one for them to answer twice.
+  const existing = await prisma.challengeRequest.findFirst({
+    where: { hostId, requesterId, status: ChallengeRequestStatus.PENDING },
+  });
+  if (existing) {
+    await prisma.challengeRequest.update({ where: { id: existing.id }, data: { expiresAt } });
+    return { ok: true, requestId: existing.id };
+  }
+  const created = await prisma.challengeRequest.create({ data: { hostId, requesterId, expiresAt } });
+  return { ok: true, requestId: created.id };
+}
+
+// Keeps an unanswered request answerable while the asker is still sitting on
+// the page — the request's equivalent of touchWaitingLobbyEntry, and the only
+// thing standing between "asked a moment ago" and "asked, then closed the
+// tab". One unconditional statement rather than a read and a conditional
+// write: it runs on a poll, and the row is one the asker already owns.
+export async function touchChallengeRequest(requesterId: string, requestId: string) {
+  await prisma.challengeRequest.updateMany({
+    where: { id: requestId, requesterId, status: ChallengeRequestStatus.PENDING },
+    data: { expiresAt: new Date(Date.now() + CHALLENGE_REQUEST_TTL_MS) },
+  });
+}
+
+export async function cancelChallengeRequest(requesterId: string, requestId: string) {
+  await prisma.challengeRequest.updateMany({
+    where: { id: requestId, requesterId, status: ChallengeRequestStatus.PENDING },
+    data: { status: ChallengeRequestStatus.EXPIRED, decidedAt: new Date() },
+  });
+}
+
+// The host's half: the answer. Declining is recorded rather than deleted, so
+// "I was asked and said no" stays readable.
+export async function respondToChallengeRequest(
+  hostId: string,
+  requestId: string,
+  accept: boolean,
+): Promise<{ ok: true; matchId: string | null } | { ok: false; reason: ChallengeRefusal }> {
+  const request = await prisma.challengeRequest.findUnique({ where: { id: requestId } });
+  if (!request || request.hostId !== hostId || request.status !== ChallengeRequestStatus.PENDING) {
+    return { ok: false, reason: "REQUEST_GONE" };
+  }
+  if (!accept) {
+    await prisma.challengeRequest.updateMany({
+      where: { id: requestId, status: ChallengeRequestStatus.PENDING },
+      data: { status: ChallengeRequestStatus.DECLINED, decidedAt: new Date() },
+    });
+    return { ok: true, matchId: null };
+  }
+  // An ask the other side has since walked away from. Retired rather than
+  // left to sit, so the host's list does not keep offering it.
+  if (request.expiresAt <= new Date()) {
+    await prisma.challengeRequest.updateMany({
+      where: { id: requestId, status: ChallengeRequestStatus.PENDING },
+      data: { status: ChallengeRequestStatus.EXPIRED, decidedAt: new Date() },
+    });
+    return { ok: false, reason: "REQUEST_GONE" };
+  }
+
+  // Everything is checked again here. Between the ask and the answer either
+  // player can have been paired by the queue, left it, been banned, or
+  // changed a setting — the host's yes is a yes to the match as it stands
+  // now, not as it stood when the request was made.
+  const eligible = await challengeEligibility(hostId, request.requesterId);
+  if (!eligible.ok) return eligible;
+
+  const { now, hostEntry, requesterSide } = eligible;
   const matchId = await withTransientRetry(() =>
     prisma.$transaction(async (tx) => {
-      // Conditional claim, same as the sweep's: a link pasted in a busy
-      // channel gets clicked by two people at once, and only one of them can
-      // have the match.
-      const claimIds = accepterEntry ? [hostEntry.id, accepterEntry.id] : [hostEntry.id];
+      // Conditional claim, same as the sweep's: the host can be accepting one
+      // request at the same moment the queue is pairing them with someone
+      // else, and only one of those can produce a match.
+      const claimIds = requesterSide.id ? [hostEntry.id, requesterSide.id] : [hostEntry.id];
       const claim = await tx.ratingLobbyEntry.updateMany({
         where: { id: { in: claimIds }, status: LobbyEntryStatus.WAITING },
         data: { status: LobbyEntryStatus.PAIRED, pairingMethod: PairingMethod.MANUAL },
       });
       if (claim.count !== claimIds.length) return null;
 
+      // The request too, so two of the host's own pending requests accepted
+      // in the same instant cannot both land.
+      const answered = await tx.challengeRequest.updateMany({
+        where: { id: requestId, status: ChallengeRequestStatus.PENDING },
+        data: { status: ChallengeRequestStatus.ACCEPTED, decidedAt: now },
+      });
+      if (answered.count !== 1) return null;
+
       const match = await tx.ratingMatch.create({
         data: {
           player1Id: hostId,
-          player2Id: accepterId,
+          player2Id: requesterSide.userId,
           pairingMethod: PairingMethod.MANUAL,
           status: MatchStatus.PENDING_REPORT,
           expiresAt: new Date(now.getTime() + MATCH_TTL_MS),
           player1IsPracticing: hostEntry.isPracticing,
-          player2IsPracticing: accepterSide.isPracticing,
+          player2IsPracticing: requesterSide.isPracticing,
           mode: hostEntry.mode,
           ...resolvePrefilledRoom(
             { userId: hostId, existingRoomCode: hostEntry.existingRoomCode, joinedAt: hostEntry.joinedAt },
-            accepterSide,
+            requesterSide,
           ),
         },
       });
-      const accepterEntryId =
-        accepterEntry?.id ??
+      const requesterEntryId =
+        requesterSide.id ??
         (
           await tx.ratingLobbyEntry.create({
             data: {
-              userId: accepterId,
+              userId: requesterSide.userId,
               status: LobbyEntryStatus.PAIRED,
               pairingMethod: PairingMethod.MANUAL,
-              isPracticing: accepterSide.isPracticing,
-              mode: accepterSide.mode,
+              isPracticing: requesterSide.isPracticing,
+              mode: requesterSide.mode,
               expiresAt: new Date(now.getTime() + LOBBY_ENTRY_TTL_MS),
             },
           })
@@ -1145,15 +1255,32 @@ export async function pairViaChallengeLink(
       // Only one side records matchId/pairedEntryId — see joinLobbyAndTryPair.
       await tx.ratingLobbyEntry.update({
         where: { id: hostEntry.id },
-        data: { matchId: match.id, pairedEntryId: accepterEntryId },
+        data: { matchId: match.id, pairedEntryId: requesterEntryId },
+      });
+      await tx.challengeRequest.update({ where: { id: requestId }, data: { matchId: match.id } });
+      // Both players are now in a match, so every other ask either of them is
+      // part of is moot. Retired rather than declined: nobody answered them.
+      await tx.challengeRequest.updateMany({
+        where: {
+          status: ChallengeRequestStatus.PENDING,
+          id: { not: requestId },
+          OR: [
+            { hostId },
+            { requesterId: hostId },
+            { hostId: requesterSide.userId },
+            { requesterId: requesterSide.userId },
+          ],
+        },
+        data: { status: ChallengeRequestStatus.EXPIRED, decidedAt: now },
       });
       return match.id;
     }, TX_OPTIONS),
   );
   if (!matchId) return { ok: false, reason: "TAKEN" };
-  // The host is on whatever tab they left open, not watching this click, so
-  // they find out the same way an auto-pairing tells them.
-  deferMatchFoundNotifications(hostId, accepterId);
+  // Both of them are somewhere else — the host on the lobby tab they left
+  // open, the asker on the challenge page — so they find out the same way an
+  // auto-pairing tells them.
+  deferMatchFoundNotifications(hostId, requesterSide.userId);
   return { ok: true, matchId };
 }
 

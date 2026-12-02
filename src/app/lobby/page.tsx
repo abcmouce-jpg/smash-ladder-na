@@ -60,7 +60,8 @@ import { displayRating, queueGames, trackFor } from "@/lib/rating-track";
 import { MatchMode } from "@/generated/prisma/enums";
 import { listMatchComments, isOpponentTyping } from "@/lib/match-comments";
 import { referralLink } from "@/lib/referrals";
-import { challengeLink } from "@/lib/challenge";
+import { challengeLink, getIncomingChallengeRequests } from "@/lib/challenge";
+import { respondToChallengeRequestAction } from "@/app/vs/[id]/actions";
 import { CopyButton } from "@/components/copy-button";
 import { MATCH_DISTANCE_PRESETS, MATCH_REGION_GROUPS, REGION_REFERENCE_CITY } from "@/lib/regions";
 import { MATCH_RATING_GAP_PRESETS, didTierUp, getRankTier, isRatingVisible } from "@/lib/rank-tier";
@@ -274,6 +275,11 @@ export default async function LobbyPage() {
   // rest of the site uses the standard 3xl.
   const showMatchPanel = !myLeftAt && (isInActiveMatch || matchJustEnded);
   const isWaiting = entry?.status === "WAITING";
+  // Only while actually waiting: outside that there is nothing to answer, and
+  // this page re-renders on a ~5s poll, so a query here is a query every five
+  // seconds for everyone. It returns nothing without a live ask, which is the
+  // usual case (see getIncomingChallengeRequests).
+  const challengeRequests = isWaiting ? await getIncomingChallengeRequests(session.user.id) : [];
   // Rated ratings stay visible to moderators even while a player is provisional
   // (see isRatingVisible); the lobby's own match view is the one place a
   // non-mod player can be looking at another provisional player's number.
@@ -374,6 +380,92 @@ export default async function LobbyPage() {
                 </div>
               </CardHeader>
               <CardContent className="pt-4">
+                {/* The host's half of the challenge-link handshake. Someone
+                    opened this player's link and asked for a set; nothing
+                    happens until the answer, and the answer is made with the
+                    same readout the asker had (see ChallengeRequest). */}
+                {challengeRequests.length > 0 && (
+                  <div className="mb-4 flex flex-col gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
+                    <p className="text-sm font-medium text-foreground">
+                      {tr(lang, {
+                        en: "Someone asked you for a match",
+                        es: "Alguien te pidió una partida",
+                      })}
+                    </p>
+                    {challengeRequests.map((request) => (
+                      <div
+                        key={request.id}
+                        className="flex flex-col gap-2 border-t border-border/60 pt-2 first:border-0 first:pt-0"
+                      >
+                        <div className="flex items-center gap-2">
+                          {request.requester.avatarUrl && (
+                            <Image
+                              src={request.requester.avatarUrl}
+                              alt={request.requester.username}
+                              width={32}
+                              height={32}
+                              className="size-8 rounded-full"
+                            />
+                          )}
+                          <Link
+                            href={`/players/${request.requester.id}`}
+                            className="min-w-0 flex-1 truncate text-sm font-medium underline underline-offset-2"
+                          >
+                            {request.requester.username}
+                          </Link>
+                          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                            {isRatingVisible(request.requester.gamesPlayed, viewerIsModerator)
+                              ? tr(lang, {
+                                  en: `${Math.round(request.requester.rating)} · ${request.requester.gamesPlayed} sets`,
+                                  es: `${Math.round(request.requester.rating)} · ${request.requester.gamesPlayed} partidas`,
+                                })
+                              : tr(lang, {
+                                  en: `Provisional · ${request.requester.gamesPlayed} sets`,
+                                  es: `Provisional · ${request.requester.gamesPlayed} partidas`,
+                                })}
+                          </span>
+                        </div>
+                        {request.characters.length > 0 && (
+                          <p className="text-xs text-muted-foreground">
+                            {request.characters
+                              .map(
+                                (character) =>
+                                  `${character.character} ${character.usagePercent}% · ${character.winRate}% won`,
+                              )
+                              .join(" | ")}
+                          </p>
+                        )}
+                        <p className="text-xs text-muted-foreground">
+                          {request.headToHead
+                            ? tr(lang, {
+                                en: `Your record against them: ${request.headToHead.wins}-${request.headToHead.losses}.`,
+                                es: `Tu historial contra él: ${request.headToHead.wins}-${request.headToHead.losses}.`,
+                              })
+                            : tr(lang, {
+                                en: "You have never played them.",
+                                es: "Nunca han jugado.",
+                              })}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <form action={respondToChallengeRequestAction}>
+                            <input type="hidden" name="requestId" value={request.id} />
+                            <input type="hidden" name="accept" value="1" />
+                            <Button type="submit" size="sm">
+                              {tr(lang, { en: "Accept", es: "Aceptar" })}
+                            </Button>
+                          </form>
+                          <form action={respondToChallengeRequestAction}>
+                            <input type="hidden" name="requestId" value={request.id} />
+                            <input type="hidden" name="accept" value="0" />
+                            <Button type="submit" size="sm" variant="outline">
+                              {tr(lang, { en: "Decline", es: "Rechazar" })}
+                            </Button>
+                          </form>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <form action={cancelLobby}>
                   <Button type="submit" variant="outline">
                     {tr(lang, {
