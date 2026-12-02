@@ -96,8 +96,16 @@ export default async function RootLayout({
   // account for insufficient content, and loading the ad script here — Auto
   // ads doesn't need an explicit <ins> slot to place one — put real ad
   // requests next to a "sign in to see this" page or a near-empty one. None
-  // of these four carry an AdSlot anyway.
-  const AD_SCRIPT_DISABLED_PATHS = ["/lobby", "/settings", "/tournaments", "/notes", "/friendlies"];
+  // of these carry an AdSlot anyway.
+  //
+  // /vs is here for the same reason and is the clearest case of it: a
+  // challenge page is one card and one button, there is one per account, and
+  // most of them say only that this player is not searching right now. It is
+  // noindex (see its generateMetadata), but that only keeps it out of the
+  // index — Auto ads needs no slot, so without this line the ad script would
+  // still run on several thousand pages of exactly the shape the account was
+  // flagged for.
+  const AD_SCRIPT_DISABLED_PATHS = ["/lobby", "/settings", "/tournaments", "/notes", "/friendlies", "/vs"];
   const isAdThinPage = AD_SCRIPT_DISABLED_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const showAds = !isStreamOverlay && !isAdThinPage && !session?.user?.isSupporter;
   // A session predating the Discord-membership requirement (or someone who's
