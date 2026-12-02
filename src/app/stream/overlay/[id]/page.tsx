@@ -9,9 +9,10 @@ import { RankBadge } from "@/components/rank-badge";
 import { CharacterIcon } from "@/components/character-icon";
 import { StreamRefreshPoller } from "@/components/stream-refresh-poller";
 import { StagePickHighlight } from "@/components/stage-pick-highlight";
+import { StageDiagram } from "@/components/stage-diagram";
 import { getLang } from "@/lib/i18n";
 import { bothCharactersLocked } from "@/lib/match-games";
-import { GAME_ONE_STAGES, COUNTERPICK_STAGES, stageImagePath, stageLabel } from "@/lib/stages";
+import { GAME_ONE_STAGES, COUNTERPICK_STAGES, stageLabel } from "@/lib/stages";
 import { formatRating } from "@/lib/rating-format";
 import { isRatingVisible } from "@/lib/rank-tier";
 import { RatingHidden } from "@/components/rating-hidden";
@@ -421,7 +422,6 @@ export default async function StreamOverlayPage({
               </span>
               <div className="mt-3 flex gap-2">
                 {stagePool.map((stage) => {
-                  const imgPath = stageImagePath(stage);
                   const owner = strikeOwner(stage);
                   const picked = pickedStage === stage;
                   return (
@@ -431,15 +431,7 @@ export default async function StreamOverlayPage({
                         picked ? "ring-2 ring-emerald-400" : ""
                       }`}
                     >
-                      {imgPath && (
-                        <Image
-                          src={`/stages/${imgPath}`}
-                          alt={stageLabel(stage, lang)}
-                          fill
-                          className="object-cover"
-                          sizes="144px"
-                        />
-                      )}
+                      <StageDiagram stage={stage} className="absolute inset-x-0 top-0 bottom-5 text-white/70" />
                       {picked && (
                         <span className="absolute inset-x-0 top-0 z-30 bg-emerald-500/90 px-1 py-0.5 text-center text-[10px] font-bold tracking-wider text-white uppercase">
                           {tr(lang, { en: "Picked", es: "Elegido" })}

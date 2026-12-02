@@ -54,13 +54,14 @@ import {
   lastMovesetsByCharacter,
   secondsUntil,
 } from "@/lib/match-games";
-import { STRIKING_STAGES, stageImagePath, stageLabel, GAME_ONE_STAGES, COUNTERPICK_STAGES } from "@/lib/stages";
+import { STRIKING_STAGES, stageLabel, GAME_ONE_STAGES, COUNTERPICK_STAGES } from "@/lib/stages";
 import { RANDITTO_STAGE } from "@/lib/randitto";
 import { displayRating, queueGames, trackFor } from "@/lib/rating-track";
 import { MatchMode } from "@/generated/prisma/enums";
 import { listMatchComments, isOpponentTyping } from "@/lib/match-comments";
 import { referralLink } from "@/lib/referrals";
 import { CopyButton } from "@/components/copy-button";
+import { StageDiagram } from "@/components/stage-diagram";
 import { MATCH_DISTANCE_PRESETS, MATCH_REGION_GROUPS, REGION_REFERENCE_CITY } from "@/lib/regions";
 import { MATCH_RATING_GAP_PRESETS, didTierUp, getRankTier, isRatingVisible } from "@/lib/rank-tier";
 import { formatRating, formatTrackRating } from "@/lib/rating-format";
@@ -2203,26 +2204,17 @@ function GameSection({
         {characterSection}
         <CardContent className="border-t border-border pt-4">
           <p className="text-sm text-muted-foreground">{tr(lang, { en: "Stage", es: "Escenario" })}</p>
-          {current.finalStage &&
-            (() => {
-              const imgPath = stageImagePath(current.finalStage!);
-              return (
-                <div className="relative mt-2 flex h-32 w-48 items-center justify-center overflow-hidden rounded-md border">
-                  {imgPath && (
-                    <Image
-                      src={`/stages/${imgPath}`}
-                      alt={stageLabel(current.finalStage!, lang)}
-                      fill
-                      className="object-cover"
-                      sizes="192px"
-                    />
-                  )}
-                  <span className="relative z-10 rounded bg-background/80 px-2 py-1 text-sm font-medium">
-                    {stageLabel(current.finalStage!, lang)}
-                  </span>
-                </div>
-              );
-            })()}
+          {current.finalStage && (
+            <div className="relative mt-2 flex h-32 w-48 items-end justify-center overflow-hidden rounded-md border p-2">
+              <StageDiagram
+                stage={current.finalStage}
+                className="absolute inset-x-0 top-0 bottom-9 text-foreground/80"
+              />
+              <span className="relative z-10 rounded bg-background/80 px-2 py-1 text-sm font-medium">
+                {stageLabel(current.finalStage, lang)}
+              </span>
+            </div>
+          )}
         </CardContent>
         <ReportGameSection userId={userId} match={match} game={current} opponentName={opponentName} lang={lang} />
       </>
@@ -2399,7 +2391,6 @@ function GameSection({
             return allStages.sort((a, b) => pool.indexOf(a) - pool.indexOf(b));
           })().map((stage) => {
             const isStruck = current.struckStages.includes(stage);
-            const imgPath = stageImagePath(stage);
             return (
               <form key={stage} action={action.bind(null, match.id, current.gameNumber, stage)}>
                 <Button
@@ -2409,15 +2400,7 @@ function GameSection({
                   disabled={!canAct || isStruck}
                   className={`relative flex h-24 w-36 max-sm:h-20 max-sm:w-28 flex-col items-center justify-end gap-1 overflow-hidden p-2 ${isStruck ? "cursor-not-allowed opacity-60" : ""}`}
                 >
-                  {imgPath && (
-                    <Image
-                      src={`/stages/${imgPath}`}
-                      alt={stageLabel(stage, lang)}
-                      fill
-                      className="object-cover"
-                      sizes="128px"
-                    />
-                  )}
+                  <StageDiagram stage={stage} className="absolute inset-x-0 top-0 bottom-6 text-foreground/80" />
                   <span className="relative z-10 rounded bg-background/80 px-1 text-xs max-sm:text-[10px] font-medium">
                     {stageLabel(stage, lang)}
                   </span>

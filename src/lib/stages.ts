@@ -41,7 +41,9 @@ export const GAME_ONE_STAGES: readonly StageName[] = NA_GAME_ONE_STAGES;
 // 「おまかせ」 in game — see STRIKING_STAGES.
 export const COUNTERPICK_STAGES: readonly StageName[] = NA_COUNTERPICK_STAGES;
 
-// Maps stage names to their image paths under /stages/.
+// Official stage art, kept for a future re-enable but intentionally not used:
+// the pick/ban UI draws StageDiagram line art instead. SHOW_GAME_ART still
+// gates the character icons.
 const STAGE_IMAGE_MAP: Record<string, string> = {
   Battlefield: "battlefield.png",
   "Small Battlefield": "small_battlefield.png",
