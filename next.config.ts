@@ -13,6 +13,18 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  experimental: {
+    // Which releases `next upgrade --agent` targets when it is run without a
+    // policy: "security" takes the earliest release that clears a published
+    // advisory, rather than jumping to whatever is newest. Build and runtime
+    // behaviour is untouched — this only picks the default for that command,
+    // so it is not a feature flag and nothing here reads it at request time.
+    //
+    // Set when 16.4.1 was upgraded to 16.4.6 for the advisories listed in
+    // that commit, so the next such upgrade stays on the same conservative
+    // policy instead of depending on who types the flag.
+    agentUpgrade: "security",
+  },
   images: {
     remotePatterns: [{ protocol: "https", hostname: "cdn.discordapp.com" }],
   },
