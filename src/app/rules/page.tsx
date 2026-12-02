@@ -274,9 +274,9 @@ export default async function RulesPage() {
             everyone else gets a broader region — and a match distance — Same region only, Nearby (~1,250 mi), Extended
             (~3,100 mi, the default), Long-range (~6,200 mi), or Worldwide. You can also set a rating gap — Strict
             (within 50), Close (within 100), Moderate (within 150), Wide (within 300), or Any rating (the default) — and
-            a rematch cooldown — Wait 24, 12, 6, 3, or 1 hour, the shortest (and default). Distance, rating-gap, and
+            a rematch cooldown — Wait 24, 12, 6, 3, or 1 hour (the default), or Anytime. Distance, rating-gap, and
             rematch-cooldown settings all require BOTH players&apos; choice to cover the actual difference — widening
-            yours doesn&apos;t override the other side&apos;s narrower one, so a Worldwide/Any rating/1-hour setting
+            yours doesn&apos;t override the other side&apos;s narrower one, so a Worldwide/Any rating/Anytime setting
             still won&apos;t match you with someone who chose Same region only, a Strict rating gap, or a 24-hour
             cooldown. Wired-connection status is self-declared and shown on profiles. There&apos;s also an opt-in
             &quot;only match with wired opponents&quot; toggle — like the others, it&apos;s checked per side: if you
@@ -567,15 +567,15 @@ function RulesPageEs() {
             y una distancia de partida — Solo la misma región, Cercana (~1,250 mi), Extendida (~3,100 mi, la opción por
             defecto), Larga distancia (~6,200 mi), o Mundial. También puedes definir una diferencia de clasificación —
             Estricta (dentro de 50), Cercana (dentro de 100), Moderada (dentro de 150), Amplia (dentro de 300), o
-            Cualquier clasificación (por defecto) — y un tiempo de espera para revancha — Esperar 24, 12, 6, 3, o 1
-            hora(s), o Cuando sea (por defecto). Los ajustes de distancia, diferencia de clasificación, y tiempo de
-            espera para revancha requieren que la elección de AMBOS jugadores cubra la diferencia real — ampliar el tuyo
-            no anula el más estricto del otro lado, así que un ajuste de Mundial/Cualquier clasificación/Cuando sea
-            igual no te emparejará con alguien que eligió Solo la misma región, una diferencia de clasificación
-            Estricta, o un tiempo de espera de 24 horas. El estado de conexión por cable es autodeclarado y se muestra
-            en los perfiles. También hay un interruptor opcional de &quot;solo emparejar con rivales por cable&quot; —
-            como los demás, se revisa por cada lado: si lo activas, se excluyen los rivales que no tengan el suyo
-            activado, y lo mismo aplica si un rival lo tiene activado y tú no.
+            Cualquier clasificación (por defecto) — y un tiempo de espera para revancha — Esperar 24, 12, 6, 3, o 1 hora
+            (por defecto), o Cuando sea. Los ajustes de distancia, diferencia de clasificación, y tiempo de espera para
+            revancha requieren que la elección de AMBOS jugadores cubra la diferencia real — ampliar el tuyo no anula el
+            más estricto del otro lado, así que un ajuste de Mundial/Cualquier clasificación/Cuando sea igual no te
+            emparejará con alguien que eligió Solo la misma región, una diferencia de clasificación Estricta, o un
+            tiempo de espera de 24 horas. El estado de conexión por cable es autodeclarado y se muestra en los perfiles.
+            También hay un interruptor opcional de &quot;solo emparejar con rivales por cable&quot; — como los demás, se
+            revisa por cada lado: si lo activas, se excluyen los rivales que no tengan el suyo activado, y lo mismo
+            aplica si un rival lo tiene activado y tú no.
           </p>
           <p>
             Entrar a la sala rankeada te pone en cola hasta que te emparejen o salgas — tu lugar se mantiene mientras

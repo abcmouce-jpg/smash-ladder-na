@@ -64,7 +64,7 @@ import { CopyButton } from "@/components/copy-button";
 import { MATCH_DISTANCE_PRESETS, MATCH_REGION_GROUPS, REGION_REFERENCE_CITY } from "@/lib/regions";
 import { MATCH_RATING_GAP_PRESETS, didTierUp, getRankTier, isRatingVisible } from "@/lib/rank-tier";
 import { formatRating, formatTrackRating } from "@/lib/rating-format";
-import { MIN_REMATCH_COOLDOWN_HOURS, REMATCH_COOLDOWN_PRESETS } from "@/lib/rematch-cooldown";
+import { DEFAULT_REMATCH_COOLDOWN_HOURS, REMATCH_COOLDOWN_PRESETS } from "@/lib/rematch-cooldown";
 import { effectiveArenaPassword } from "@/lib/arena";
 import {
   DISTANCE_WIDEN_SCHEDULE,
@@ -717,7 +717,7 @@ async function MatchmakingForm({ userId, lang, disabled = false }: { userId: str
       const ratingGap = String(formData.get("maxRatingGap") ?? "");
       await updateMaxRatingGap(ratingGap === ANY_RATING_VALUE ? null : Number(ratingGap));
       const rematchCooldown = String(formData.get("rematchCooldownHours") ?? "");
-      await updateRematchCooldown(Number(rematchCooldown || MIN_REMATCH_COOLDOWN_HOURS));
+      await updateRematchCooldown(Number(rematchCooldown || DEFAULT_REMATCH_COOLDOWN_HOURS));
       await updateWidenFiltersWhileWaiting(formData.get("widenFiltersWhileWaiting") === "on");
       await updateRequireWiredOpponent(formData.get("requireWiredOpponent") === "on");
       await updateAvoidPracticeOpponents(formData.get("avoidPracticeOpponents") === "on");
@@ -818,8 +818,8 @@ async function MatchmakingForm({ userId, lang, disabled = false }: { userId: str
             en: "Rematch cooldown",
             es: "Espera de revancha",
           })}
-          defaultValue={String(me?.rematchCooldownHours ?? MIN_REMATCH_COOLDOWN_HOURS)}
-          resetKey={String(me?.rematchCooldownHours ?? MIN_REMATCH_COOLDOWN_HOURS)}
+          defaultValue={String(me?.rematchCooldownHours ?? DEFAULT_REMATCH_COOLDOWN_HOURS)}
+          resetKey={String(me?.rematchCooldownHours ?? DEFAULT_REMATCH_COOLDOWN_HOURS)}
           disabled={disabled}
           options={REMATCH_COOLDOWN_PRESETS.map((preset) => ({
             value: String(preset.hours),
