@@ -147,10 +147,11 @@ export async function setMaxRatingGap(userId: string, maxRatingGap: number | nul
   await prisma.user.update({ where: { id: userId }, data: { maxRatingGap } });
 }
 
-// Self-declared cooldown before rematching the same opponent. A null stored
-// value (from before the "anytime" option was removed) is treated as the
-// 1-hour minimum by rematchCooldownAllows; this setter only accepts real
-// presets. Same both-sides-must-cover-it logic as match distance/rating gap.
+// Self-declared cooldown before rematching the same opponent — 0 means
+// anytime, while a null stored value (a player who never picked one) is read
+// as the 1-hour default by rematchCooldownAllows. This setter only accepts
+// real presets. Same both-sides-must-cover-it logic as match distance/rating
+// gap.
 export async function setRematchCooldown(userId: string, rematchCooldownHours: number) {
   const isValidPreset = REMATCH_COOLDOWN_PRESETS.some((preset) => preset.hours === rematchCooldownHours);
   if (!isValidPreset) {
