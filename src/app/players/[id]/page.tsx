@@ -25,6 +25,7 @@ import { UserStatus } from "@/generated/prisma/enums";
 import { DELETED_USERNAME } from "@/lib/account";
 import { echoGroupLabel, type SmashCharacter } from "@/lib/characters";
 import { isRatingVisible, LEADERBOARD_MIN_GAMES } from "@/lib/rank-tier";
+import { formatRating } from "@/lib/rating-format";
 import { SITE_NAME } from "@/lib/site";
 
 // The profile's sections, driven purely by the `?tab=` query param so
@@ -46,13 +47,19 @@ type ProfileTab = (typeof VALID_TABS)[number];
 // the outside, and that is the one complaint Google's AdSense mail keeps
 // making about this site.
 //
-// Profiles below the leaderboard floor are left out of the index on purpose.
-// A profile for an account that has never played holds nothing but chrome, and
-// there are thousands of them; indexing them buries the pages that do have
-// something on them. The floor is LEADERBOARD_MIN_GAMES rather than a number
-// of its own so "in the index" lines up with "has a public rating" (see
-// isRatingVisible) — a page whose main number is hidden from the reader has
-// nothing to offer a searcher either.
+// Profiles that have never cleared the leaderboard floor are left out of the
+// index on purpose. A profile for an account that has never played holds
+// nothing but chrome, and there are thousands of them; indexing them buries
+// the pages that do have something on them.
+//
+// "Never cleared it" is deliberately measured across all seasons, not just
+// the current one — see the indexable comment below. That breaks the tie this
+// rule used to keep with isRatingVisible, under which a page was indexed only
+// while its own main number was public. The tie was the wrong one: a returning
+// player's rating is hidden for their first ten sets of a season, but their
+// match history, head-to-head records, character stats and past placements
+// are all still on the page, so there is plenty for a searcher even in the
+// weeks when the headline number is not there yet.
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
   const [player, lang] = await Promise.all([
@@ -65,6 +72,23 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
         rating: true,
         gamesPlayed: true,
         status: true,
+        // The last season this player finished on the board, if they ever
+        // made it onto one. Only the top row is needed: it answers "was this
+        // player ranked once" and, for the description below, "where did
+        // they leave off".
+        //
+        // Most recent rather than best-ever. A career high reads better but
+        // goes stale, and it would introduce several of the strongest
+        // accounts on the site by their Preseason placement — a run the
+        // rules page calls a trial, finished before Season 1 began. Ordering
+        // by the season's start matches the Seasons tab, which also lists
+        // most recent first.
+        seasonStandings: {
+          where: { gamesPlayed: { gte: LEADERBOARD_MIN_GAMES } },
+          orderBy: { season: { startsAt: "desc" } },
+          take: 1,
+          select: { rank: true, finalRating: true, season: { select: { name: true } } },
+        },
       },
     }),
     getLang(),
@@ -72,13 +96,52 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   if (!player) return {};
 
   const canonical = `/players/${id}`;
+  const lastRankedSeason = player.seasonStandings[0] ?? null;
+  // Indexable once a player has cleared the leaderboard floor in ANY season,
+  // not only the one running now. User.gamesPlayed counts the current season
+  // and the rollover zeroes it, so keying on it alone silently took every
+  // profile on the site noindex the moment Season 2 started: 92 of 6,226
+  // accounts qualified the morning after, against the 1,159 that held a
+  // Season 1 standing. That turns every rollover into a cliff where Google
+  // spends the first weeks of a season dropping the site out of the index
+  // and the rest of it crawling the pages back in — a traffic sawtooth, and
+  // the "thin, machine-generated" shape the AdSense refusals keep naming,
+  // arriving on a three-month timer.
+  //
+  // A past standing is the right memory for it. Rows are written once at
+  // rollover and only for players who were actually on the board, so it
+  // records "this profile had something to show" without a second counter to
+  // keep in sync — and the gamesPlayed filter above skips the top-up rows
+  // written for players who didn't play that season.
   const indexable =
-    player.gamesPlayed >= LEADERBOARD_MIN_GAMES &&
+    (player.gamesPlayed >= LEADERBOARD_MIN_GAMES || lastRankedSeason !== null) &&
     player.status !== UserStatus.BANNED &&
     player.username !== DELETED_USERNAME;
 
   const main = player.mainCharacter ? echoGroupLabel(player.mainCharacter as SmashCharacter, lang) : null;
-  const rating = isRatingVisible(player.gamesPlayed, false) ? Math.round(player.rating) : null;
+  const rating = isRatingVisible(player.gamesPlayed, false) ? formatRating(player.rating) : null;
+
+  // What this profile has to offer, best first: this season's rating once it
+  // is public, else the placement a returning player is still carrying from
+  // the last season they finished ranked, else the set count a new account is
+  // building toward. Without the middle case a
+  // profile indexed on a past season would introduce itself to searchers as
+  // "0 rated sets played so far" for the opening weeks of every season, which
+  // is both wrong about the page — the Seasons, Matches, Head-to-head and
+  // Characters tabs are all still full — and the exact thin-page impression
+  // the indexing rule above exists to avoid.
+  const offer =
+    rating !== null
+      ? tr(lang, {
+          en: `Rating ${rating} over ${player.gamesPlayed} rated sets`,
+          es: `Clasificación ${rating} en ${player.gamesPlayed} sets`,
+        })
+      : lastRankedSeason
+        ? tr(lang, {
+            en: `Finished ${lastRankedSeason.season.name} ranked #${lastRankedSeason.rank} at ${formatRating(lastRankedSeason.finalRating)}`,
+            es: `Terminó la ${lastRankedSeason.season.name} en el puesto #${lastRankedSeason.rank} con ${formatRating(lastRankedSeason.finalRating)}`,
+          })
+        : null;
 
   return {
     title: `${player.username} — ${SITE_NAME}`,
@@ -88,17 +151,17 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
         (player.region ? `, playing out of ${player.region}` : "") +
         (main ? `, mains ${main}` : "") +
         ". " +
-        (rating === null
+        (offer === null
           ? `${player.gamesPlayed} rated ${player.gamesPlayed === 1 ? "set" : "sets"} played so far.`
-          : `Rating ${rating} over ${player.gamesPlayed} rated sets — match history, head-to-head records and character stats.`),
+          : `${offer} — match history, head-to-head records and character stats.`),
       es:
         `${player.username} en ${SITE_NAME}` +
         (player.region ? `, juega desde ${player.region}` : "") +
         (main ? `, principal ${main}` : "") +
         ". " +
-        (rating === null
+        (offer === null
           ? `${player.gamesPlayed} ${player.gamesPlayed === 1 ? "set jugado" : "sets jugados"} hasta ahora.`
-          : `Clasificación ${rating} en ${player.gamesPlayed} sets — historial, cara a cara y estadísticas por personaje.`),
+          : `${offer} — historial, cara a cara y estadísticas por personaje.`),
     }),
     alternates: { canonical },
     robots: indexable ? undefined : { index: false, follow: true },
