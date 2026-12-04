@@ -8,10 +8,11 @@ import { createTestUser } from "@/test/factories";
 // several runs happen inside one test (beforeEach clears them between tests).
 let seasonOffset = 0;
 
-// Plays a run of sets between two fresh, equally rated players. The first is a
-// normal (MANUAL) pairing; every later one is a REMATCH, which is what makes
-// the compounding multiplier apply. Returns player 1's net change and each
-// set's own delta, in the order they were played.
+// Plays a run of sets between two fresh, equally rated players inside one open
+// season, all within the 24h chain window. Pairing methods mirror real play (a
+// MANUAL first set, REMATCH after) but no longer gate the chain — the run is
+// recognised from recent opponent history. Returns player 1's net change and
+// each set's own delta, in the order they were played.
 async function playRun(algorithm: RatingAlgorithm, results: readonly (0 | 1)[]) {
   await prisma.season.create({
     data: { name: `Rematch ${algorithm}`, algorithm, startsAt: new Date(Date.now() + seasonOffset++) },
@@ -48,22 +49,29 @@ async function playRun(algorithm: RatingAlgorithm, results: readonly (0 | 1)[]) 
   return { net: finalP1.rating - 1500, deltas };
 }
 
-describe("compounding rematch multiplier", () => {
-  it("nets the same for a 4-1 run wherever the loss falls", async () => {
-    const winThenLoss = await playRun(RatingAlgorithm.ELO, [1, 1, 1, 1, 0]);
-    const lossThenWins = await playRun(RatingAlgorithm.ELO, [0, 1, 1, 1, 1]);
-    const split = await playRun(RatingAlgorithm.ELO, [1, 1, 0, 1, 1]);
+describe("rematch chain pays from the live rating", () => {
+  // Live pricing makes a run's total order-dependent on purpose: a loss is more
+  // expensive the later it lands (the player is higher-rated by then), and each
+  // repeated win is priced off the current state rather than the chain's
+  // baseline. This replaces the old frozen-baseline model, which netted a 4-1
+  // run the same amount in any order.
 
-    // Elo keeps whole numbers, so these must agree exactly.
-    expect(split.net).toBe(winThenLoss.net);
-    expect(lossThenWins.net).toBe(winThenLoss.net);
+  it("charges more for a loss the later it lands in a winning streak (Elo)", async () => {
+    const lossLast = await playRun(RatingAlgorithm.ELO, [1, 1, 1, 1, 0]);
+    const lossMiddle = await playRun(RatingAlgorithm.ELO, [1, 1, 0, 1, 1]);
+    const lossFirst = await playRun(RatingAlgorithm.ELO, [0, 1, 1, 1, 1]);
+
+    // The same loss, moved earlier (to a lower rating), costs less: net climbs
+    // as the loss moves from last to first.
+    expect(lossLast.net).toBeLessThan(lossMiddle.net);
+    expect(lossMiddle.net).toBeLessThan(lossFirst.net);
   });
 
-  it("holds the same order-independence for Glicko-2", async () => {
-    const first = await playRun(RatingAlgorithm.GLICKO2, [1, 1, 1, 1, 0]);
-    const second = await playRun(RatingAlgorithm.GLICKO2, [0, 1, 1, 1, 1]);
+  it("holds the same live-pricing ordering for Glicko-2", async () => {
+    const lossLast = await playRun(RatingAlgorithm.GLICKO2, [1, 1, 1, 1, 0]);
+    const lossFirst = await playRun(RatingAlgorithm.GLICKO2, [0, 1, 1, 1, 1]);
 
-    expect(second.net).toBeCloseTo(first.net, 6);
+    expect(lossLast.net).toBeLessThan(lossFirst.net);
   });
 
   it("pays each repeated win less than the one before, and less than four ordinary wins", async () => {
