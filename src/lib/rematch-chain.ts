@@ -1,30 +1,37 @@
- /**
- * Compounding multiplier for a continuous rematch chain — two players who keep
+/**
+ * The decay schedule for a continuous rematch chain — two players who keep
  * pressing "Rematch" instead of requeueing for a fresh opponent.
  *
- * Without this, the same two players could grind the same set and move their
- * ratings by the full amount every time, and the winner would keep climbing
- * against an opponent whose rating (and therefore the expected score) the
- * ladder has already accounted for. Each *subsequent* result of the same type
- * in one chain is therefore worth a constant fraction of the one before it:
- * the first win is worth 1x, the second 0.75x, the third 0.5625x, and so on.
+ * Without a schedule, the same two players could grind the same set and move
+ * their ratings by the full amount every time. Each *subsequent* result of the
+ * same type in one chain is therefore worth a constant fraction of the one
+ * before it: the first win is worth 1x, the second 0.75x, the third 0.5625x,
+ * and so on.
  *
- * The counting is by result type, not by match order, on purpose. That is what
- * makes the total order-independent: in any permutation of the same results,
- * the 1st win always gets 1x, the 2nd 0.75x, the 3rd 0.5625x, and the 1st
- * loss always gets its own 1x. So a 4-1 record nets the same whether the loss
- * comes first, last, or in the middle — win 2, lose 1, win 2 is identical to
- * win 4 then lose 1. A streak-based "reset the multiplier on a loss" rule
- * cannot have that property, which is why the index counts wins/losses rather
- * than consecutive results.
+ * The counting is by result type, not by match order, on purpose. A
+ * streak-based "reset the multiplier on a loss" rule would let a player
+ * alternate win/loss/win/loss to stay at full value forever; counting wins and
+ * losses independently means the 2nd win is always 0.75x however many losses
+ * were interleaved.
  *
- * Losses compound too: the pair's two deltas stay mirrored (the winner's k-th
- * win is the loser's k-th loss, same weight), so a chain stays close to
- * zero-sum instead of letting repeated wins mint rating out of nothing.
+ * This module only supplies the *weight* of each result. The *price* a weight
+ * scales — what one full-value set against this opponent is worth — is computed
+ * by the caller from the live rating (see nextRatingStates in matches.ts). So a
+ * chain is damped twice over: by this schedule, and by RD shrinking / the
+ * rating gap widening as the pair plays on. Both sides are priced from the same
+ * live states, so a chain stays close to zero-sum rather than minting rating.
  */
 
 /** Fraction of the previous result's value each further result of the same type is worth. */
 export const REMATCH_COMPOUNDING_FACTOR = 0.75;
+
+/**
+ * How far back a run of the same pair counts as a chain. Beyond this, a match
+ * against the same opponent is priced as an ordinary set again — the schedule
+ * exists to stop a single sitting of grinding, not to punish two people who
+ * happen to play each other most days.
+ */
+export const REMATCH_CHAIN_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Weight of the `nth` result of one type in a chain (1-indexed). The first
@@ -34,24 +41,4 @@ export const REMATCH_COMPOUNDING_FACTOR = 0.75;
 export function rematchResultWeight(nth: number): number {
   if (nth <= 0) return 0;
   return REMATCH_COMPOUNDING_FACTOR ** (nth - 1);
-}
-
-/**
- * Sum of the first `count` weights — the total multiplier applied to a chain
- * that has `count` results of one type. Kept as the closed geometric-series
- * form rather than a loop so the value is exact regardless of chain length.
- */
-export function rematchCumulativeWeight(count: number): number {
-  if (count <= 0) return 0;
-  return (1 - REMATCH_COMPOUNDING_FACTOR ** count) / (1 - REMATCH_COMPOUNDING_FACTOR);
-}
-
-/**
- * A player's cumulative rating change across a chain, given the per-result
- * base deltas (what one ordinary win/loss against this opponent is worth) and
- * how many wins/losses the chain now contains. Because this depends only on
- * the two counts, any ordering of the same results produces the same total.
- */
-export function rematchCumulativeDelta(baseWin: number, baseLoss: number, wins: number, losses: number): number {
-  return baseWin * rematchCumulativeWeight(wins) + baseLoss * rematchCumulativeWeight(losses);
 }

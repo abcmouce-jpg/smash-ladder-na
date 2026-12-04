@@ -1,13 +1,17 @@
 import { describe, it, expect } from "vitest";
+import { RatingAlgorithm } from "@/generated/prisma/enums";
 import {
   eloDelta,
   expectedScore,
   getRoomHostId,
   kFactor,
   MAX_RATING_DELTA,
+  nextRatingStates,
   smashmateDelta,
   SMASHMATE_K_FACTOR,
+  type RatingState,
 } from "@/lib/matches";
+import { REMATCH_COMPOUNDING_FACTOR } from "@/lib/rematch-chain";
 
 describe("Elo helpers", () => {
   describe("kFactor", () => {
@@ -195,5 +199,55 @@ describe("getRoomHostId", () => {
       roomCodeSetById: "player2",
     });
     expect(host).toBe("player2");
+  });
+});
+
+describe("rematch chain live pricing", () => {
+  // p1 fresh, p2 established and higher-rated — the setup behind the +272
+  // opener that a frozen baseline kept re-paying.
+  const fresh: RatingState = { rating: 1500, rd: 350, volatility: 0.06 };
+  const established: RatingState = { rating: 1673, rd: 100, volatility: 0.06 };
+
+  function runChain(results: readonly (0 | 1)[], startP1: RatingState, startP2: RatingState) {
+    let p1 = startP1;
+    let p2 = startP2;
+    const prior: { p1Won: boolean }[] = [];
+    const p1Moves: number[] = [];
+    for (let i = 0; i < results.length; i++) {
+      const score = results[i];
+      const before = p1.rating;
+      const next = nextRatingStates(RatingAlgorithm.GLICKO2, p1, p2, score, 10 + i, 10 + i, { prior });
+      p1Moves.push(next.p1.rating - before);
+      p1 = next.p1;
+      p2 = next.p2;
+      prior.push({ p1Won: score === 1 });
+    }
+    return { p1Moves, total: p1Moves.reduce((sum, m) => sum + m, 0) };
+  }
+
+  it("matches a normal single set on the chain's first result", () => {
+    const chained = nextRatingStates(RatingAlgorithm.GLICKO2, fresh, established, 1, 10, 10, { prior: [] });
+    const normal = nextRatingStates(RatingAlgorithm.GLICKO2, fresh, established, 1, 10, 10, null);
+    expect(chained.p1.rating).toBeCloseTo(normal.p1.rating, 9);
+    expect(chained.p2.rating).toBeCloseTo(normal.p2.rating, 9);
+  });
+
+  it("prices a repeated win below the schedule alone, because the live price also shrinks", () => {
+    const { p1Moves } = runChain([1, 1, 1], fresh, established);
+    // The schedule alone would make the 2nd win exactly 0.75x the 1st. Live
+    // pricing puts it strictly below that, since RD has already fallen and the
+    // rating gap widened. This is the assertion a frozen baseline would fail.
+    expect(p1Moves[1]).toBeLessThan(p1Moves[0] * REMATCH_COMPOUNDING_FACTOR);
+    expect(p1Moves[2]).toBeLessThan(p1Moves[1]);
+  });
+
+  it("keeps decaying over a long run instead of re-paying the opener", () => {
+    const { p1Moves, total } = runChain([1, 1, 1, 1, 1, 1, 1, 1, 1, 1], fresh, established);
+    for (let i = 1; i < p1Moves.length; i++) {
+      expect(p1Moves[i]).toBeLessThan(p1Moves[i - 1]);
+    }
+    // Even the geometric schedule caps a run at ~4x the opener; live pricing
+    // keeps ten straight wins comfortably under that.
+    expect(total).toBeLessThan(p1Moves[0] * 4);
   });
 });

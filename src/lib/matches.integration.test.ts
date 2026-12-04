@@ -7,9 +7,11 @@ import {
   applyEloAndConfirm,
   CANCEL_GRACE_PERIOD_SECONDS,
   cancelMatch,
+  expectedScore,
   getLatestMatchForUser,
   getUnresolvedMatchForUser,
   hasOpponentEngaged,
+  kFactor,
   leaveMatch,
   requestMutualCancel,
   requestRematch,
@@ -17,6 +19,7 @@ import {
   resolveMatchCorrection,
   surrenderMatch,
 } from "@/lib/matches";
+import { REMATCH_COMPOUNDING_FACTOR } from "@/lib/rematch-chain";
 
 // Past the free-cancel grace period, so tests exercising a successful
 // cancelMatch don't have to actually wait it out in real time.
@@ -29,6 +32,7 @@ import { CANCEL_SUSPEND_MIN_CANCELS } from "@/lib/account";
 import {
   ConfirmationMethod,
   LobbyEntryStatus,
+  MatchMode,
   MatchStatus,
   PairingMethod,
   RatingAlgorithm,
@@ -1635,5 +1639,140 @@ describe("every rated set moves both ratings by at least 1", () => {
     );
     expect(r.winnerAfter - r.winnerBefore).toBeGreaterThanOrEqual(1);
     expect(r.loserBefore - r.loserAfter).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// The chain is keyed on the pair's recent history, not on how the match was
+// created — a queue (AUTO) or manual match continues a run just like the
+// rematch button, so requeueing the same opponent is damped too. Only recency
+// bounds a run, not strict alternation: an opponent either of them faced in
+// between doesn't reset it. History older than REMATCH_CHAIN_WINDOW_MS (24h)
+// starts a fresh run.
+describe("rematch chain — recent opponent history", () => {
+  async function startEloSeason() {
+    await prisma.season.create({ data: { name: "Elo Season", algorithm: RatingAlgorithm.ELO } });
+  }
+
+  async function confirmedMatchBetween(
+    winnerId: string,
+    loserId: string,
+    opts: { pairingMethod?: PairingMethod; mode?: MatchMode; confirmedAt?: Date } = {},
+  ) {
+    const match = await prisma.ratingMatch.create({
+      data: {
+        player1Id: winnerId,
+        player2Id: loserId,
+        status: MatchStatus.PENDING_REPORT,
+        expiresAt: new Date(),
+        pairingMethod: opts.pairingMethod ?? PairingMethod.AUTO,
+        mode: opts.mode ?? MatchMode.STANDARD,
+        reportedWinnerId: winnerId,
+        reportedById: winnerId,
+        reportedAt: new Date(),
+      },
+    });
+    await prisma.$transaction((tx) =>
+      applyEloAndConfirm(tx, match, winnerId, ConfirmationMethod.SELF_CONFIRMED, {
+        winnerId,
+        reporterId: winnerId,
+      }),
+    );
+    if (opts.confirmedAt) {
+      await prisma.ratingMatch.update({ where: { id: match.id }, data: { confirmedAt: opts.confirmedAt } });
+    }
+    return prisma.ratingMatch.findUniqueOrThrow({ where: { id: match.id } });
+  }
+
+  // Elo delta for `fromRating` beating `opponentRating`, scaled by `weight`,
+  // rounded the way nextRatingStates rounds an Elo rating.
+  function gainAt(fromRating: number, opponentRating: number, games: number, weight: number) {
+    const live = kFactor(games) * (1 - expectedScore(fromRating, opponentRating));
+    return Math.round(fromRating + live * weight) - fromRating;
+  }
+
+  it("damps the second consecutive set against the same opponent, even for a queue (AUTO) pairing", async () => {
+    await startEloSeason();
+    const winner = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+    const loser = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+
+    await confirmedMatchBetween(winner.id, loser.id, { pairingMethod: PairingMethod.AUTO });
+    const second = await confirmedMatchBetween(winner.id, loser.id, { pairingMethod: PairingMethod.AUTO });
+
+    const before = second.player1RatingBefore!;
+    const opponentBefore = second.player2RatingBefore!;
+    const actual = Math.round(second.player1RatingAfter! - before);
+
+    // games is 21 by the second set (match one already counted).
+    expect(actual).toBe(gainAt(before, opponentBefore, 21, REMATCH_COMPOUNDING_FACTOR));
+    // And strictly below what a full-value, unchained set would pay.
+    expect(actual).toBeLessThan(gainAt(before, opponentBefore, 21, 1));
+  });
+
+  it("treats a set older than 24h as a fresh start, not a chain", async () => {
+    await startEloSeason();
+    const winner = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+    const loser = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+
+    await confirmedMatchBetween(winner.id, loser.id, {
+      pairingMethod: PairingMethod.AUTO,
+      confirmedAt: new Date(Date.now() - 25 * 60 * 60 * 1000),
+    });
+    const second = await confirmedMatchBetween(winner.id, loser.id, { pairingMethod: PairingMethod.AUTO });
+
+    const before = second.player1RatingBefore!;
+    const opponentBefore = second.player2RatingBefore!;
+    const actual = Math.round(second.player1RatingAfter! - before);
+
+    // Outside the window: the full live delta, no 0.75x weighting.
+    expect(actual).toBe(gainAt(before, opponentBefore, 21, 1));
+  });
+
+  it("does not chain across a different mode (standard then randitto)", async () => {
+    await startEloSeason();
+    const winner = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+    const loser = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+
+    await confirmedMatchBetween(winner.id, loser.id, {
+      pairingMethod: PairingMethod.AUTO,
+      mode: MatchMode.STANDARD,
+    });
+    const randitto = await confirmedMatchBetween(winner.id, loser.id, {
+      pairingMethod: PairingMethod.AUTO,
+      mode: MatchMode.RANDITTO,
+    });
+
+    // The randitto ladder is untouched by the standard set, so this is both the
+    // track's first game and the pair's first randitto set — no chain.
+    const before = randitto.player1RatingBefore!;
+    const opponentBefore = randitto.player2RatingBefore!;
+    const actual = Math.round(randitto.player1RatingAfter! - before);
+
+    expect(before).toBe(1500);
+    expect(actual).toBe(gainAt(before, opponentBefore, 0, 1));
+  });
+
+  it("chains non-consecutive sets as long as they are within 24h", async () => {
+    await startEloSeason();
+    const winner = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+    const loser = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+    const stranger1 = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+    const stranger2 = await createTestUser({ rating: 1500, gamesPlayed: 20 });
+
+    await confirmedMatchBetween(winner.id, loser.id, { pairingMethod: PairingMethod.AUTO });
+    // Each plays someone else in between — under the old "consecutive" rule this
+    // alone would end the run.
+    await confirmedMatchBetween(winner.id, stranger1.id, { pairingMethod: PairingMethod.AUTO });
+    await confirmedMatchBetween(loser.id, stranger2.id, { pairingMethod: PairingMethod.AUTO });
+
+    const gamesBefore = (await prisma.user.findUniqueOrThrow({ where: { id: winner.id } })).gamesPlayed;
+    const second = await confirmedMatchBetween(winner.id, loser.id, { pairingMethod: PairingMethod.AUTO });
+
+    const before = second.player1RatingBefore!;
+    const opponentBefore = second.player2RatingBefore!;
+    const actual = Math.round(second.player1RatingAfter! - before);
+
+    // Still the pair's 2nd win, so 0.75x — the intervening matches don't reset it.
+    expect(actual).toBe(gainAt(before, opponentBefore, gamesBefore, REMATCH_COMPOUNDING_FACTOR));
+    expect(actual).toBeLessThan(gainAt(before, opponentBefore, gamesBefore, 1));
   });
 });
