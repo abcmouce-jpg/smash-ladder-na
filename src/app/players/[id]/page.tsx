@@ -72,12 +72,20 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
         rating: true,
         gamesPlayed: true,
         status: true,
-        // Their best season on the board, if they ever made it onto one.
-        // Only the top row is needed: this answers "was this player ranked
-        // once" and, for the description below, "how high did they get".
+        // The last season this player finished on the board, if they ever
+        // made it onto one. Only the top row is needed: it answers "was this
+        // player ranked once" and, for the description below, "where did
+        // they leave off".
+        //
+        // Most recent rather than best-ever. A career high reads better but
+        // goes stale, and it would introduce several of the strongest
+        // accounts on the site by their Preseason placement — a run the
+        // rules page calls a trial, finished before Season 1 began. Ordering
+        // by the season's start matches the Seasons tab, which also lists
+        // most recent first.
         seasonStandings: {
           where: { gamesPlayed: { gte: LEADERBOARD_MIN_GAMES } },
-          orderBy: { rank: "asc" },
+          orderBy: { season: { startsAt: "desc" } },
           take: 1,
           select: { rank: true, finalRating: true, season: { select: { name: true } } },
         },
@@ -88,7 +96,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   if (!player) return {};
 
   const canonical = `/players/${id}`;
-  const bestSeason = player.seasonStandings[0] ?? null;
+  const lastRankedSeason = player.seasonStandings[0] ?? null;
   // Indexable once a player has cleared the leaderboard floor in ANY season,
   // not only the one running now. User.gamesPlayed counts the current season
   // and the rollover zeroes it, so keying on it alone silently took every
@@ -106,7 +114,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   // keep in sync — and the gamesPlayed filter above skips the top-up rows
   // written for players who didn't play that season.
   const indexable =
-    (player.gamesPlayed >= LEADERBOARD_MIN_GAMES || bestSeason !== null) &&
+    (player.gamesPlayed >= LEADERBOARD_MIN_GAMES || lastRankedSeason !== null) &&
     player.status !== UserStatus.BANNED &&
     player.username !== DELETED_USERNAME;
 
@@ -114,8 +122,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const rating = isRatingVisible(player.gamesPlayed, false) ? formatRating(player.rating) : null;
 
   // What this profile has to offer, best first: this season's rating once it
-  // is public, else the placement a returning player is still carrying, else
-  // the set count a new account is building toward. Without the middle case a
+  // is public, else the placement a returning player is still carrying from
+  // the last season they finished ranked, else the set count a new account is
+  // building toward. Without the middle case a
   // profile indexed on a past season would introduce itself to searchers as
   // "0 rated sets played so far" for the opening weeks of every season, which
   // is both wrong about the page — the Seasons, Matches, Head-to-head and
@@ -127,10 +136,10 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
           en: `Rating ${rating} over ${player.gamesPlayed} rated sets`,
           es: `Clasificación ${rating} en ${player.gamesPlayed} sets`,
         })
-      : bestSeason
+      : lastRankedSeason
         ? tr(lang, {
-            en: `Finished ${bestSeason.season.name} ranked #${bestSeason.rank} at ${formatRating(bestSeason.finalRating)}`,
-            es: `Terminó la ${bestSeason.season.name} en el puesto #${bestSeason.rank} con ${formatRating(bestSeason.finalRating)}`,
+            en: `Finished ${lastRankedSeason.season.name} ranked #${lastRankedSeason.rank} at ${formatRating(lastRankedSeason.finalRating)}`,
+            es: `Terminó la ${lastRankedSeason.season.name} en el puesto #${lastRankedSeason.rank} con ${formatRating(lastRankedSeason.finalRating)}`,
           })
         : null;
 
