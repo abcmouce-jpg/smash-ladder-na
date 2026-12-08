@@ -13,11 +13,19 @@ const BLOCKED_CRAWLER_USER_AGENTS = ["AhrefsBot", "SemrushBot", "SiteAuditBot", 
 
 // No SEO value and/or gated behind sign-in — nothing here is useful for a
 // crawler to index, and /admin doubles as noise we'd rather not advertise
-// the existence of. /lobby and /analytics render a "sign in to see this"
-// line and nothing else to anyone signed out, which is what a crawler is,
-// and /join-discord is the interstitial Auth.js redirects a sign-in to when
-// the account is not in the Discord server — a step in a flow, not a page.
-const NO_CRAWL_PATHS = ["/admin", "/api/", "/settings", "/lobby", "/analytics", "/join-discord"];
+// the existence of. /analytics renders a "sign in to see this" line and
+// nothing else to anyone signed out, which is what a crawler is, and
+// /join-discord is the interstitial Auth.js redirects a sign-in to when the
+// account is not in the Discord server — a step in a flow, not a page.
+//
+// /lobby is deliberately NOT here. It was, briefly, on the same reasoning
+// as /analytics — but it now explains the ranked queue to a signed-out
+// visitor (see SignedOutLobbyExplainer) instead of showing them one sign-in
+// line, so it is a page about the thing this whole site does and belongs in
+// Search. It stays in AD_SCRIPT_DISABLED_PATHS all the same: having
+// something worth crawling is a separate question from wanting ad requests
+// firing next to somebody's live match.
+const NO_CRAWL_PATHS = ["/admin", "/api/", "/settings", "/analytics", "/join-discord"];
 
 // Google's ad crawlers do not read the "*" group at all. Each of these
 // three is documented as a special-case crawler whose robots.txt note is

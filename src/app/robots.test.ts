@@ -24,7 +24,7 @@ function disallowList(userAgent: string): string[] {
 
 describe("robots.txt", () => {
   it("disallows the sign-in walls and non-public paths for the default group", () => {
-    expect(disallowList("*")).toEqual(["/admin", "/api/", "/settings", "/lobby", "/analytics", "/join-discord"]);
+    expect(disallowList("*")).toEqual(["/admin", "/api/", "/settings", "/analytics", "/join-discord"]);
   });
 
   it("names every ad crawler in its own group, since they ignore the default one", () => {
@@ -45,6 +45,14 @@ describe("robots.txt", () => {
     }
   });
 
+  // /lobby explains the ranked queue to a signed-out visitor, so it is a
+  // page worth indexing; ads are still kept off it, which is a separate list.
+  it("leaves /lobby crawlable", () => {
+    for (const userAgent of ["*", ...AD_CRAWLERS]) {
+      expect(disallowList(userAgent), `${userAgent} is blocked from /lobby`).not.toContain("/lobby");
+    }
+  });
+
   it("keeps the SEO-tool crawlers blocked outright", () => {
     for (const crawler of ["AhrefsBot", "SemrushBot", "SiteAuditBot", "MJ12bot", "DotBot", "BLEXBot"]) {
       expect(disallowList(crawler)).toEqual(["/"]);
@@ -52,6 +60,8 @@ describe("robots.txt", () => {
   });
 
   it("points at the origin actually serving the file", () => {
-    expect(robots().sitemap).toBe(`${process.env.SITE_URL?.replace(/\/+$/, "") ?? "http://localhost:3000"}/sitemap.xml`);
+    expect(robots().sitemap).toBe(
+      `${process.env.SITE_URL?.replace(/\/+$/, "") ?? "http://localhost:3000"}/sitemap.xml`,
+    );
   });
 });
