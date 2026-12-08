@@ -96,8 +96,23 @@ export default async function RootLayout({
   // account for insufficient content, and loading the ad script here — Auto
   // ads doesn't need an explicit <ins> slot to place one — put real ad
   // requests next to a "sign in to see this" page or a near-empty one. None
-  // of these four carry an AdSlot anyway.
-  const AD_SCRIPT_DISABLED_PATHS = ["/lobby", "/settings", "/tournaments", "/notes", "/friendlies"];
+  // of these carry an AdSlot anyway.
+  //
+  // /analytics was missing from this list until now, which defeated the
+  // point of having it: signed out it renders a title and one "sign in to
+  // view your analytics" line (~350 characters of text), and signed in
+  // without Gold it renders a title and one upsell line — and it was still
+  // loading adsbygoogle.js, so Auto ads was free to place an ad on exactly
+  // the kind of page this list exists to keep ads off.
+  const AD_SCRIPT_DISABLED_PATHS = [
+    "/lobby",
+    "/settings",
+    "/tournaments",
+    "/notes",
+    "/friendlies",
+    "/analytics",
+    "/join-discord",
+  ];
   const isAdThinPage = AD_SCRIPT_DISABLED_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const showAds = !isStreamOverlay && !isAdThinPage && !session?.user?.isSupporter;
   // A session predating the Discord-membership requirement (or someone who's

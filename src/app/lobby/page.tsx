@@ -22,6 +22,7 @@ import {
   getActiveLobbyEntry,
   getLobbyActivityStats,
   isQueueClosed,
+  LOBBY_ENTRY_TTL_MS,
   QUEUE_CLOSED_MESSAGE,
   retryPairForWaitingUser,
   touchWaitingLobbyEntry,
@@ -43,6 +44,8 @@ import { currentStreak, getHeadToHead, getPlayerMatchHistory, getTopCharacters }
 import {
   STRIKE_TIMEOUT_MS,
   REPORT_TIMEOUT_MS,
+  CHARACTER_TIMEOUT_MS,
+  GAMES_TO_WIN,
   bothCharactersLocked,
   characterPickState,
   getMatchGames,
@@ -181,6 +184,7 @@ export default async function LobbyPage() {
             es: "Inicia sesión con Discord (arriba a la derecha) para unirte a la sala de emparejamiento.",
           })}
         </p>
+        <SignedOutLobbyExplainer lang={lang} />
       </main>
     );
   }
@@ -604,6 +608,127 @@ const REGION_OPTIONS: OptionSelectOption[] = MATCH_REGION_GROUPS.flatMap((group)
     group: group.label,
   })),
 );
+
+// What a signed-out visitor gets instead of the queue. They can't join one,
+// so the page's job for them is to say what the thing they'd be signing in
+// for actually does — it used to be a title, the live activity line and one
+// "sign in" sentence, which is also all a crawler ever sees of the page the
+// whole site is built around.
+//
+// Mechanics only, and every duration is read off the constant that enforces
+// it rather than typed in, so the copy can't drift away from the behaviour.
+// The ruleset itself is not restated here; it lives on /rules, and the
+// rating on /rating.
+function SignedOutLobbyExplainer({ lang }: { lang: Lang }) {
+  // formatInterval exists for exactly this (see its doc comment): every
+  // duration below is generated from the constant that enforces it, so the
+  // copy cannot drift the next time one of them moves.
+  const queueFor = formatInterval(LOBBY_ENTRY_TTL_MS, lang);
+  const widenEvery = formatInterval(GAP_WIDEN_INTERVAL_MS, lang);
+  const characterClock = formatInterval(CHARACTER_TIMEOUT_MS, lang);
+  const strikeTurn = formatInterval(STRIKE_TIMEOUT_MS, lang);
+  const reportWindow = formatInterval(REPORT_TIMEOUT_MS, lang);
+  const gamesInSet = 2 * GAMES_TO_WIN - 1;
+
+  return (
+    <div className="mt-8 flex max-w-2xl flex-col gap-4 text-sm text-muted-foreground">
+      <p>
+        {tr(lang, {
+          en: `This is the ranked queue. You join it and the ladder pairs you with someone else already waiting — matched on rating, without anyone posting an ad or waiting on a reply. There is no cap on how long you can sit in it: as long as the page is open in front of you, your spot keeps itself alive, and it only lapses once you have been gone for ${queueFor}.`,
+          es: `Esta es la cola rankeada. Te unes y la clasificación te empareja con alguien que ya está esperando — por rating, sin que nadie publique un anuncio ni espere una respuesta. No hay límite de cuánto puedes esperar en ella: mientras la página siga abierta frente a ti, tu lugar se mantiene solo, y caduca únicamente después de ${queueFor} sin que estés.`,
+        })}
+      </p>
+      <p>
+        {tr(lang, {
+          en: `What you are willing to be matched against is yours to set: how far apart in rating, how far away, whether the other side has to be on a wired connection, and how soon you are willing to meet the same person again. If you would rather wait less than hold out for a close fit, the rating gap can widen by itself every ${widenEvery} until something takes.`,
+          es: `Tú decides contra qué estás dispuesto a jugar: cuánta diferencia de rating, a qué distancia, si el otro lado tiene que estar por cable, y en cuánto tiempo aceptas volver a encontrarte con la misma persona. Si prefieres esperar menos a esperar algo parejo, la diferencia de rating puede ampliarse sola cada ${widenEvery} hasta que algo cuaje.`,
+        })}
+      </p>
+      <div>
+        <p>
+          {tr(lang, {
+            en: "Once two people are paired, the whole set runs on this page:",
+            es: "Cuando dos personas quedan emparejadas, toda la serie ocurre en esta página:",
+          })}
+        </p>
+        <ol className="mt-2 flex list-none flex-col gap-1">
+          {trNode(lang, {
+            en: (
+              <>
+                <li>1. A room code is exchanged here, and one side hosts.</li>
+                <li>2. Both sides lock a character, on a {characterClock} clock.</li>
+                <li>
+                  3. The first stage is struck down from the starter list, a {strikeTurn} a turn; later games use the
+                  counterpick list.
+                </li>
+                <li>4. Each game&apos;s result is reported by both sides. A set is best of {gamesInSet}.</li>
+                <li>
+                  5. If one side reports and the other goes quiet for {reportWindow}, the whole set goes to the reporter
+                  and the silent side is charged a no-show.
+                </li>
+              </>
+            ),
+            es: (
+              <>
+                <li>1. El código de sala se intercambia aquí, y un lado hace de anfitrión.</li>
+                <li>2. Ambos lados eligen personaje, con un reloj de {characterClock}.</li>
+                <li>
+                  3. El primer escenario se descarta por turnos desde la lista inicial, un {strikeTurn} por turno; los
+                  juegos siguientes usan la lista de contrapicks.
+                </li>
+                <li>4. Ambos lados reportan el resultado de cada juego. Una serie es al mejor de {gamesInSet}.</li>
+                <li>
+                  5. Si un lado reporta y el otro se queda callado {reportWindow}, la serie completa va para quien
+                  reportó y al lado callado se le cobra una ausencia.
+                </li>
+              </>
+            ),
+          })}
+        </ol>
+      </div>
+      <p>
+        {trNode(lang, {
+          en: (
+            <>
+              Every set that resolves moves both ratings — the ladder runs Glicko-2 and never records a set as a draw.
+              The ruleset in full is on the{" "}
+              <Link href="/rules" className="underline hover:text-foreground">
+                Rules
+              </Link>{" "}
+              page, and what the number on a profile actually means is on{" "}
+              <Link href="/rating" className="underline hover:text-foreground">
+                How the rating works
+              </Link>
+              . If you would rather play with nothing on the line,{" "}
+              <Link href="/friendlies" className="underline hover:text-foreground">
+                Friendlies
+              </Link>{" "}
+              is the unranked side of the same community.
+            </>
+          ),
+          es: (
+            <>
+              Cada serie que se resuelve mueve las dos clasificaciones — el ladder usa Glicko-2 y nunca registra un
+              empate. El reglamento completo está en{" "}
+              <Link href="/rules" className="underline hover:text-foreground">
+                Reglas
+              </Link>
+              , y lo que significa el número de un perfil está en{" "}
+              <Link href="/rating" className="underline hover:text-foreground">
+                Cómo funciona la clasificación
+              </Link>
+              . Si prefieres jugar sin nada en juego,{" "}
+              <Link href="/friendlies" className="underline hover:text-foreground">
+                Amistosos
+              </Link>{" "}
+              es el lado no clasificatorio de la misma comunidad.
+            </>
+          ),
+        })}
+      </p>
+    </div>
+  );
+}
 
 // ~miles, rounded the way the distance presets' own labels are (~150 / 400 /
 // 800 / 1,500 / 3,500 mi), so the two can never disagree about what 640 km is.
