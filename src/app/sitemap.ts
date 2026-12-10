@@ -103,6 +103,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     // Worth crawling despite the private-notes half: the Guides tab is public
     // and community-authored, so there's real content behind it signed out.
     { url: `${SITE_URL}/notes`, lastModified: now, changeFrequency: "daily", priority: 0.5 },
+    // The index the fighter pages hang off. It was a redirect until
+    // 2026-12-09, so the entries below were advertised here and linked from
+    // nowhere on the site; listing the index alongside them means the set is
+    // reachable by following links as well as by reading this file.
+    ...(HAS_COMMUNITY_GUIDES
+      ? [
+          {
+            url: `${SITE_URL}/characters`,
+            lastModified: now,
+            changeFrequency: "weekly" as const,
+            priority: 0.7,
+          },
+        ]
+      : []),
     ...(await characterEntries(SITE_URL)),
     { url: `${SITE_URL}/rules`, lastModified: now, changeFrequency: "monthly", priority: 0.6 },
     { url: `${SITE_URL}/rating`, lastModified: now, changeFrequency: "monthly", priority: 0.6 },
