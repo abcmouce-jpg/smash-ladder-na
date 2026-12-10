@@ -3,7 +3,7 @@ import { Coffee } from "lucide-react";
 import { X_ACCOUNT_URL, DISCORD_SERVER_URL } from "@/lib/links";
 import { getLang } from "@/lib/i18n";
 import { getSupporterCount } from "@/lib/public-stats";
-import { HAS_KOFI, HAS_DISCORD_SERVER, SITE_NAME } from "@/lib/site";
+import { HAS_KOFI, HAS_DISCORD_SERVER, HAS_COMMUNITY_GUIDES, SITE_NAME } from "@/lib/site";
 import { tr } from "@/lib/lang";
 
 export async function SiteFooter() {
@@ -22,6 +22,15 @@ export async function SiteFooter() {
           <Link href="/about" prefetch={false} className="hover:text-foreground hover:underline">
             {tr(lang, { en: "About", es: "Acerca de" })}
           </Link>
+          {/* The only link on the site to the fighter write-ups. Before this
+              the index was a redirect and nothing pointed at the pages, so
+              thirty-four pages of prose were reachable from the sitemap and
+              from nowhere else — see the comment on /characters itself. */}
+          {HAS_COMMUNITY_GUIDES && (
+            <Link href="/characters" prefetch={false} className="hover:text-foreground hover:underline">
+              {tr(lang, { en: "Fighters", es: "Luchadores" })}
+            </Link>
+          )}
           <Link href="/reports" prefetch={false} className="hover:text-foreground hover:underline">
             {tr(lang, { en: "Weekly reports", es: "Informes semanales" })}
           </Link>
