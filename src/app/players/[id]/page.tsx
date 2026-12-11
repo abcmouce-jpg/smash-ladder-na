@@ -27,6 +27,7 @@ import { echoGroupLabel, type SmashCharacter } from "@/lib/characters";
 import { isRatingVisible, LEADERBOARD_MIN_GAMES } from "@/lib/rank-tier";
 import { formatRating } from "@/lib/rating-format";
 import { SITE_NAME } from "@/lib/site";
+import { AdSlot } from "@/components/ad-slot";
 
 // The profile's sections, driven purely by the `?tab=` query param so
 // every view stays server-rendered and deep-linkable — no client tab state.
@@ -373,6 +374,15 @@ export default async function PlayerProfilePage({
             <DeleteAccountButton action={deleteAccountAction} lang={lang} />
           </div>
         </div>
+      )}
+
+      {/* Only on the profiles that are in the index: the floor is the same
+          LEADERBOARD_MIN_GAMES one generateMetadata uses for noindex above.
+          A profile below it is chrome around an empty record, and there are
+          thousands of them — putting an ad there is the content-thin shape
+          that got the AdSense account flagged in the first place. */}
+      {player.gamesPlayed >= LEADERBOARD_MIN_GAMES && player.status !== UserStatus.BANNED && (
+        <AdSlot slot={process.env.NEXT_PUBLIC_ADSENSE_SLOT_PROFILE} />
       )}
     </main>
   );

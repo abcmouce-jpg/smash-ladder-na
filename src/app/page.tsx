@@ -19,6 +19,7 @@ import { FriendliesPosts } from "@/components/friendlies-posts";
 import { MatchesPerDayChart } from "@/components/matches-per-day-chart";
 import { Card, CardContent } from "@/components/ui/card";
 import { HomeIntro } from "@/components/home-intro";
+import { AdSlot } from "@/components/ad-slot";
 import { LiveStreamProvider } from "@/components/live-streams/selection";
 import { LiveStreamStage } from "@/components/live-streams/stage";
 import { LiveStreamThumbnails } from "@/components/live-streams/thumbnails";
@@ -392,6 +393,8 @@ export default async function Home() {
       </div>
 
       <HomeIntro lang={lang} />
+
+      <AdSlot slot={process.env.NEXT_PUBLIC_ADSENSE_SLOT_HOME} />
     </main>
   );
 }
