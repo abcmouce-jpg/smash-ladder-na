@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { OverlayUrlToggle } from "@/components/overlay-url-toggle";
 import { CopyButton } from "@/components/copy-button";
+import { DeleteAccountButton } from "@/components/delete-account-button";
 import { PushNotificationsForm } from "@/components/push-notifications-form";
 import { Card, CardContent } from "@/components/ui/card";
 import { MatchFoundSoundPicker } from "@/components/match-found-sound-picker";
@@ -33,6 +34,7 @@ import { listApiTokens } from "@/lib/api-tokens";
 import { YOUTUBE_CONNECT_ENABLED } from "@/lib/youtube-oauth";
 import { ApiTokensPanel } from "@/components/api-tokens-panel";
 import {
+  deleteAccountAction,
   disconnectStartggAction,
   disconnectTwitchAction,
   disconnectYouTubeAction,
@@ -412,6 +414,23 @@ function UserTab({
               ))}
             </ul>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="pt-4">
+          <p className="text-sm font-medium text-destructive">
+            {tr(lang, { en: "Danger zone", es: "Zona de peligro" })}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {tr(lang, {
+              en: "Deletes your username, avatar, and email. Match history stays, anonymized, so other players' win/loss records stay accurate.",
+              es: "Elimina tu nombre de usuario, avatar y correo electrónico. El historial de partidas se mantiene, anonimizado, para que los registros de victorias/derrotas de otros jugadores sigan siendo correctos.",
+            })}
+          </p>
+          <div className="mt-3">
+            <DeleteAccountButton action={deleteAccountAction} lang={lang} />
+          </div>
         </CardContent>
       </Card>
     </div>
