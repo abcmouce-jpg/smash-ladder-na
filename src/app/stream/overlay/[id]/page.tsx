@@ -13,8 +13,9 @@ import { StageDiagram } from "@/components/stage-diagram";
 import { getLang } from "@/lib/i18n";
 import { bothCharactersLocked } from "@/lib/match-games";
 import { GAME_ONE_STAGES, COUNTERPICK_STAGES, stageLabel } from "@/lib/stages";
-import { formatRating } from "@/lib/rating-format";
+import { formatRating, formatTrackRating } from "@/lib/rating-format";
 import { isRatingVisible } from "@/lib/rank-tier";
+import { displayRating, trackFor } from "@/lib/rating-track";
 import { RatingHidden } from "@/components/rating-hidden";
 import { tr } from "@/lib/lang";
 import { USES_REGIONS } from "@/lib/site";
@@ -100,10 +101,28 @@ export default async function StreamOverlayPage({
       orderBy: { createdAt: "desc" },
       include: {
         player1: {
-          select: { id: true, username: true, rating: true, gamesPlayed: true },
+          select: {
+            id: true,
+            username: true,
+            rating: true,
+            gamesPlayed: true,
+            practiceRating: true,
+            practiceGamesPlayed: true,
+            randittoRating: true,
+            randittoGamesPlayed: true,
+          },
         },
         player2: {
-          select: { id: true, username: true, rating: true, gamesPlayed: true },
+          select: {
+            id: true,
+            username: true,
+            rating: true,
+            gamesPlayed: true,
+            practiceRating: true,
+            practiceGamesPlayed: true,
+            randittoRating: true,
+            randittoGamesPlayed: true,
+          },
         },
       },
     }),
@@ -181,15 +200,29 @@ export default async function StreamOverlayPage({
       ? currentMatch.player2.username
       : currentMatch.player1.username
     : null;
-  const opponentRating = currentMatch
-    ? isUserPlayer1
-      ? currentMatch.player2.rating
-      : currentMatch.player1.rating
+  // Each side of a live set is rated on its own track (see trackFor): a
+  // practising player's number is their practice rating, and a randitto set is
+  // on the randitto ladder for both sides. P/R prefixes make which ladder the
+  // number belongs to explicit, since the scoreboard has no room for a badge.
+  // The rating card above stays on the main ladder — it is the streamer's
+  // ranked standing, and its rank and today's W/L are main-track stats.
+  const userTrack = currentMatch
+    ? trackFor(currentMatch.mode, isUserPlayer1 ? currentMatch.player1IsPracticing : currentMatch.player2IsPracticing)
+    : "main";
+  const opponentTrack = currentMatch
+    ? trackFor(currentMatch.mode, isUserPlayer1 ? currentMatch.player2IsPracticing : currentMatch.player1IsPracticing)
+    : "main";
+  const userTrackDisplay = currentMatch
+    ? {
+        track: userTrack,
+        columns: displayRating(isUserPlayer1 ? currentMatch.player1 : currentMatch.player2, userTrack),
+      }
     : null;
-  const opponentGamesPlayed = currentMatch
-    ? isUserPlayer1
-      ? currentMatch.player2.gamesPlayed
-      : currentMatch.player1.gamesPlayed
+  const opponentTrackDisplay = currentMatch
+    ? {
+        track: opponentTrack,
+        columns: displayRating(isUserPlayer1 ? currentMatch.player2 : currentMatch.player1, opponentTrack),
+      }
     : null;
 
   // The overlay is a public broadcast surface with no viewer session, so a
@@ -197,8 +230,13 @@ export default async function StreamOverlayPage({
   // show it to. The rating card's rank badge already reads "Provisional", so
   // its number slot shows a bare dash rather than repeating the word; the
   // scoreboard has no badge, so both sides there fall back to RatingHidden.
+  // Each side is gated on its own track's set count, so a practice or randitto
+  // number stays hidden until that ladder has enough sets behind it.
   const ratingVisible = isRatingVisible(user.gamesPlayed, false);
-  const opponentRatingVisible = opponentGamesPlayed !== null && isRatingVisible(opponentGamesPlayed, false);
+  const userTrackRatingVisible =
+    userTrackDisplay !== null && isRatingVisible(userTrackDisplay.columns.gamesPlayed, false);
+  const opponentTrackRatingVisible =
+    opponentTrackDisplay !== null && isRatingVisible(opponentTrackDisplay.columns.gamesPlayed, false);
 
   const showRecentMatches = hideRecentMatches !== "1";
   const showRatingCard = hideRatingCard !== "1";
@@ -315,10 +353,15 @@ export default async function StreamOverlayPage({
                       </span>
                     )}
                     <span className="text-base text-white/50 tabular-nums">
-                      {ratingVisible ? (
-                        formatRating(user.rating)
+                      {userTrackDisplay && userTrackRatingVisible ? (
+                        formatTrackRating(userTrackDisplay.columns.rating, userTrackDisplay.track)
                       ) : (
-                        <RatingHidden gamesPlayed={user.gamesPlayed} lang={lang} />
+                        <RatingHidden
+                          gamesPlayed={userTrackDisplay?.columns.gamesPlayed ?? user.gamesPlayed}
+                          lang={lang}
+                          practice={userTrack === "practice"}
+                          randitto={userTrack === "randitto"}
+                        />
                       )}
                     </span>
                   </span>
@@ -342,10 +385,15 @@ export default async function StreamOverlayPage({
                   <span className="truncate text-3xl font-bold text-white drop-shadow-sm">{opponentUsername}</span>
                   <span className="flex items-center gap-1.5">
                     <span className="text-base text-white/50 tabular-nums">
-                      {opponentRating !== null && opponentRatingVisible ? (
-                        formatRating(opponentRating)
+                      {opponentTrackDisplay && opponentTrackRatingVisible ? (
+                        formatTrackRating(opponentTrackDisplay.columns.rating, opponentTrackDisplay.track)
                       ) : (
-                        <RatingHidden gamesPlayed={opponentGamesPlayed ?? 0} lang={lang} />
+                        <RatingHidden
+                          gamesPlayed={opponentTrackDisplay?.columns.gamesPlayed ?? 0}
+                          lang={lang}
+                          practice={opponentTrack === "practice"}
+                          randitto={opponentTrack === "randitto"}
+                        />
                       )}
                     </span>
                     {opponentStreak !== null && opponentStreak > 0 && (
