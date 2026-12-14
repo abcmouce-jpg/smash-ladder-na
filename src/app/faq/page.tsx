@@ -144,7 +144,7 @@ export default async function FaqPage() {
 
         <Category title="Account">
           <QA q="How do I delete my account?">
-            From your profile page, under &quot;Danger zone.&quot; It scrubs your username, avatar, and email
+            From Settings → User, under &quot;Danger zone.&quot; It scrubs your username, avatar, and email
             immediately. See the{" "}
             <a href="/privacy" className="underline">
               Privacy Policy

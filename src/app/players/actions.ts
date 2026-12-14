@@ -3,8 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { tr } from "@/lib/lang";
 import { getLang } from "@/lib/i18n";
-import { auth, signOut } from "@/auth";
-import { deleteMyAccount } from "@/lib/account";
+import { auth } from "@/auth";
 import { blockUser } from "@/lib/blocks";
 import { adminCorrectOldMatchResult, adminOverrideMatchResult, requestResultCorrection } from "@/lib/matches";
 import { adminCancelMatch, adminUndoOldMatch } from "@/lib/disputes";
@@ -29,13 +28,6 @@ function parseSuspensionHours(customRaw: FormDataEntryValue | null, presetRaw: F
   if (presetRaw === "indefinite" || presetRaw === null) return null;
   const hours = Number(presetRaw);
   return Number.isFinite(hours) ? hours : null;
-}
-
-export async function deleteAccountAction() {
-  const session = await auth();
-  if (!session?.user?.id) throw new LocalizedError({ en: "Not signed in", es: "No has iniciado sesión" });
-  await deleteMyAccount(session.user.id);
-  await signOut({ redirectTo: "/" });
 }
 
 export type BlockState = { error: string | null };

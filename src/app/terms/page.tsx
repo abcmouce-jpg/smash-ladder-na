@@ -185,7 +185,7 @@ export default async function TermsPage() {
         <section>
           <h2 className="text-sm font-medium text-foreground">Termination</h2>
           <p className="mt-2">
-            You can delete your account at any time from your profile page. We can suspend or ban accounts for violating
+            You can delete your account at any time from Settings → User. We can suspend or ban accounts for violating
             these terms, per the conduct process above.
           </p>
         </section>
