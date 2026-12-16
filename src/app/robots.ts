@@ -48,6 +48,30 @@ const NO_CRAWL_PATHS = ["/admin", "/api/", "/settings", "/analytics", "/join-dis
 // Search directive and has to be crawled to be read at all.
 const AD_CRAWLER_USER_AGENTS = ["AdsBot-Google", "AdsBot-Google-Mobile", "Mediapartners-Google"];
 
+// The one thing on this page that changes what an AdSense review actually
+// looks at.
+//
+// There are 6,620 accounts, so up to 6,620 /players/[id] URLs, against about
+// forty pages on this site with prose on them. Each profile is a name, a
+// rating and a match table. Taking them out of the sitemap (2026-11-01) and
+// marking the thin ones noindex both aim at Search, and neither narrows what
+// AdSense sees: AdSense says it may review every page of a site, and noindex
+// is a Search directive that has to be crawled to be read, so the ad
+// crawlers were still fetching all of them. robots.txt is different — it
+// stops the fetch — and these three crawlers are the ones an AdSense review
+// sends.
+//
+// What that leaves them is the home page, the leaderboard and stats, the
+// weekly reports, the fighter pages, the write-ups, the rules, the rating
+// explainer and the FAQ: the part of this site that is writing.
+//
+// The cost is real but deferred. Profiles are not in
+// AD_SCRIPT_DISABLED_PATHS, so once the site is approved they carry ads, and
+// a page AdsBot cannot fetch does not get targeted ads. That is a trade
+// worth making while the answer is still no on every page: revisit it after
+// an approval, not before.
+const AD_CRAWLER_NO_CRAWL_PATHS = [...NO_CRAWL_PATHS, "/players/"];
+
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
@@ -56,7 +80,7 @@ export default function robots(): MetadataRoute.Robots {
         allow: "/",
         disallow: NO_CRAWL_PATHS,
       },
-      ...AD_CRAWLER_USER_AGENTS.map((userAgent) => ({ userAgent, allow: "/", disallow: NO_CRAWL_PATHS })),
+      ...AD_CRAWLER_USER_AGENTS.map((userAgent) => ({ userAgent, allow: "/", disallow: AD_CRAWLER_NO_CRAWL_PATHS })),
       ...BLOCKED_CRAWLER_USER_AGENTS.map((userAgent) => ({ userAgent, disallow: "/" })),
     ],
     // Must name the origin actually serving this robots.txt — a sitemap on a

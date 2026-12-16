@@ -24,6 +24,16 @@ export const MAX_GUIDE_LENGTH = 10000;
 // deleting — a mod can always unhide.
 export const FLAG_HIDE_THRESHOLD = 3;
 
+// A fighter page is worth putting in front of a crawler once the write-ups
+// on it amount to something a person would actually read. Below this the
+// page is its usage numbers plus a sentence — on 2026-12-16 the shortest
+// visible guides were 8, 21 and 48 characters, and twelve fighters sat under
+// this line — and a page like that is the thin, machine-generated shape the
+// AdSense refusals keep naming. The guides still appear on /characters and
+// on the fighter's own page; they just stop being advertised in the sitemap
+// and stop being indexable until there is enough of them.
+export const PUBLISHABLE_GUIDE_CHARS = 400;
+
 function assertValidCharacter(character: string) {
   if (!(SMASH_CHARACTERS as readonly string[]).includes(character))
     throw new LocalizedError({

@@ -12,7 +12,7 @@ import {
   ECHO_FIGHTER_GROUPS,
 } from "@/lib/characters";
 import { getCharacterLeaderboard, getCharacterUsageStats } from "@/lib/character-stats";
-import { getAllCharacterGuides, type GuideView } from "@/lib/character-guides";
+import { getAllCharacterGuides, PUBLISHABLE_GUIDE_CHARS, type GuideView } from "@/lib/character-guides";
 import { HAS_COMMUNITY_GUIDES, SITE_NAME } from "@/lib/site";
 import { CharacterIcon } from "@/components/character-icon";
 import { Card, CardContent } from "@/components/ui/card";
@@ -46,8 +46,18 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   if (!character) return {};
   const lang = await getLang();
   const label = echoGroupLabel(character, lang);
+  // A fighter page whose write-ups do not add up to a read is its usage
+  // numbers and a sentence. That is a page to have — someone looking up the
+  // fighter still wants it, and it is where the next write-up gets added —
+  // but not a page to put in front of a crawler, so it stays out of the
+  // index until there is something on it. Same line the sitemap draws, so
+  // the two cannot disagree. follow stays on: the links out of it are good.
+  const guides = HAS_COMMUNITY_GUIDES ? (await getAllCharacterGuides(null)).get(character) : undefined;
+  const guideChars = (guides ?? []).reduce((total, guide) => total + guide.content.trim().length, 0);
+  const indexable = guideChars >= PUBLISHABLE_GUIDE_CHARS;
   return {
     title: `${label} — ${SITE_NAME}`,
+    robots: indexable ? undefined : { index: false, follow: true },
     description: tr(lang, {
       en: `${label} on ${SITE_NAME}: community write-ups, this season's win rate and games played, and the highest-rated players using the fighter.`,
       es: `${label} en ${SITE_NAME}: guías de la comunidad, la tasa de victorias y partidas de esta temporada, y los jugadores mejor clasificados que lo usan.`,

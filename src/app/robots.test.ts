@@ -33,10 +33,25 @@ describe("robots.txt", () => {
     }
   });
 
-  it("gives each ad crawler the same disallow list as the default group", () => {
+  it("gives each ad crawler everything the default group is denied", () => {
     for (const crawler of AD_CRAWLERS) {
-      expect(disallowList(crawler), `${crawler} disagrees with the "*" group`).toEqual(disallowList("*"));
+      for (const path of disallowList("*")) {
+        expect(disallowList(crawler), `${crawler} is missing ${path}`).toContain(path);
+      }
     }
+  });
+
+  // The profiles are the whole point of naming these crawlers separately:
+  // ~6,600 templated stat pages against about forty pages with prose, and
+  // robots.txt is the only thing that keeps an AdSense review from fetching
+  // them (noindex is a Search directive, and AdSense reviews every page).
+  // The "*" group deliberately still allows them — a page blocked here can
+  // never be read for the noindex that takes it out of Search.
+  it("keeps the ad crawlers out of the templated profile pages", () => {
+    for (const crawler of AD_CRAWLERS) {
+      expect(disallowList(crawler), `${crawler} can still crawl profiles`).toContain("/players/");
+    }
+    expect(disallowList("*"), 'the "*" group should still reach profiles').not.toContain("/players/");
   });
 
   it("still lets the ad crawlers reach everything else", () => {
