@@ -19,8 +19,11 @@ const feedPlayerSelect = {
   avatarUrl: true,
   rating: true,
   gamesPlayed: true,
-  // Randitto sets display the randitto ladder's number instead, so both
-  // tracks travel with the player rather than the feed having to look one up.
+  // Practice and randitto sets display their own ladder's number instead, and
+  // practice is per side — so every track travels with the player rather than
+  // the feed having to look one up.
+  practiceRating: true,
+  practiceGamesPlayed: true,
   randittoRating: true,
   randittoGamesPlayed: true,
   mainCharacter: true,
@@ -37,6 +40,10 @@ const matchFeedSelect = {
   // reads as nonsense without it: the fighters were handed out, so a viewer
   // sees picks nobody would make and a rating that did not move.
   mode: true,
+  // Practice is a property of each side, not the match: one player can queue
+  // practising against an opponent who is not, and each writes its own track.
+  player1IsPracticing: true,
+  player2IsPracticing: true,
   createdAt: true,
   confirmedAt: true,
   reportedWinnerId: true,

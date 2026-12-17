@@ -4,9 +4,10 @@ import { revalidatePath } from "next/cache";
 import { tr } from "@/lib/lang";
 import { getLang } from "@/lib/i18n";
 import { headers } from "next/headers";
-import { auth } from "@/auth";
+import { auth, signOut } from "@/auth";
 import { prisma } from "@/lib/db";
 import {
+  deleteMyAccount,
   setAudioPingOnMatch,
   setAvoidPracticeOpponents,
   setHideDiscordUsername,
@@ -32,6 +33,13 @@ async function requireUserId() {
   const session = await auth();
   if (!session?.user?.id) throw new LocalizedError({ en: "Not signed in", es: "No has iniciado sesión" });
   return session.user.id;
+}
+
+export async function deleteAccountAction() {
+  const session = await auth();
+  if (!session?.user?.id) throw new LocalizedError({ en: "Not signed in", es: "No has iniciado sesión" });
+  await deleteMyAccount(session.user.id);
+  await signOut({ redirectTo: "/" });
 }
 
 export type SettingsSaveState = { error: string | null; saved: boolean };

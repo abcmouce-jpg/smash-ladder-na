@@ -183,4 +183,33 @@ describe("getMatchFeed", () => {
     const entry = (await getMatchFeed()).find((e) => e.id === match.id);
     expect(entry?.games.map((g) => g.gameNumber)).toEqual([1, 2]);
   });
+
+  // Each side is shown on its own track, and practice is per side — a
+  // practising player's practice rating has to travel with the entry, or the
+  // feed can only offer the main number that set does not move.
+  it("carries each side's practice flag and practice rating", async () => {
+    const practising = await createTestUser({
+      rating: 2100,
+      gamesPlayed: 40,
+      practiceRating: 1500,
+      practiceGamesPlayed: 0,
+    });
+    const ranked = await createTestUser();
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    const match = await prisma.ratingMatch.create({
+      data: {
+        player1Id: practising.id,
+        player2Id: ranked.id,
+        status: MatchStatus.PENDING_REPORT,
+        expiresAt,
+        player1IsPracticing: true,
+      },
+    });
+
+    const entry = (await getMatchFeed()).find((e) => e.id === match.id);
+    expect(entry?.player1IsPracticing).toBe(true);
+    expect(entry?.player2IsPracticing).toBe(false);
+    expect(entry?.player1.practiceRating).toBe(1500);
+    expect(entry?.player1.rating).toBe(2100);
+  });
 });
