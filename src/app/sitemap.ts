@@ -4,6 +4,7 @@ import { siteOrigin } from "@/lib/site-url";
 import { PUBLISHES_SPANISH, HAS_KOFI, HAS_COMMUNITY_GUIDES } from "@/lib/site";
 import { characterPageTarget, characterSlug, type SmashCharacter } from "@/lib/characters";
 import { weekIdFor, weeksWithSets } from "@/lib/weekly-report";
+import { PUBLISHABLE_GUIDE_CHARS } from "@/lib/character-guides";
 
 // Profiles are deliberately NOT listed. They are templated stat pages — a
 // name, a rating and a match table, about 2,400 characters of which ~200 is
@@ -27,32 +28,42 @@ import { weekIdFor, weeksWithSets } from "@/lib/weekly-report";
  * Not the whole roster: a page for a fighter with no write-ups is its usage
  * numbers and nothing else, and eighty-odd of those is the templated bulk
  * that got this site refused by AdSense in the first place. A character earns
- * a sitemap entry once there is prose on it, and loses nothing by waiting —
+ * a sitemap entry once there is enough prose on it to be worth reading —
+ * PUBLISHABLE_GUIDE_CHARS, not merely a non-zero number of guides, which let
+ * an 8-character write-up advertise a page — and loses nothing by waiting:
  * the page still exists and is still linked from the stats table.
  */
 async function characterEntries(siteUrl: string): Promise<MetadataRoute.Sitemap> {
   if (!HAS_COMMUNITY_GUIDES) return [];
   const written = await prisma.characterGuide.findMany({
     where: { hiddenAt: null },
-    select: { character: true, updatedAt: true },
+    select: { character: true, updatedAt: true, content: true },
   });
   // characterPageTarget is what /characters/[name] serves, so this advertises
   // exactly the URLs that exist: echoes folded into their base, and nothing
   // for "Random" (a queue option, not a fighter — and someone has tagged a
   // guide with it).
+  //
+  // Summed per group rather than per guide, because the page shows all of a
+  // fighter's write-ups together: three short ones that add up to a read are
+  // worth advertising, and one that does not is not.
   const latestByGroup = new Map<SmashCharacter, Date>();
+  const charsByGroup = new Map<SmashCharacter, number>();
   for (const guide of written) {
     const group = characterPageTarget(guide.character);
     if (!group) continue;
     const seen = latestByGroup.get(group);
     if (!seen || seen < guide.updatedAt) latestByGroup.set(group, guide.updatedAt);
+    charsByGroup.set(group, (charsByGroup.get(group) ?? 0) + guide.content.trim().length);
   }
-  return [...latestByGroup].map(([character, lastModified]) => ({
-    url: `${siteUrl}/characters/${characterSlug(character)}`,
-    lastModified,
-    changeFrequency: "weekly" as const,
-    priority: 0.6,
-  }));
+  return [...latestByGroup]
+    .filter(([character]) => (charsByGroup.get(character) ?? 0) >= PUBLISHABLE_GUIDE_CHARS)
+    .map(([character, lastModified]) => ({
+      url: `${siteUrl}/characters/${characterSlug(character)}`,
+      lastModified,
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    }));
 }
 
 /**
