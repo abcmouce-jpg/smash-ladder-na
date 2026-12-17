@@ -36,6 +36,7 @@ import {
   CANCEL_GRACE_PERIOD_SECONDS,
   getRoomHostId,
   getUnresolvedMatchForUser,
+  hasEngaged,
   hasOpponentEngaged,
 } from "@/lib/matches";
 import { shouldPollLobby } from "@/lib/lobby-poll";
@@ -1234,6 +1235,10 @@ async function PairedView({
   // query re-checking opponent engagement.
   const gameDecided = games.some((g) => g.winnerId !== null || g.reportedById !== null);
   const opponentEngaged = gameDecided ? true : await hasOpponentEngaged(match.id, opponent.id);
+  // Only consulted on the cancel branch, to say which of the two no-show
+  // messages applies — see MatchFooterActions. cancelMatch asks the same
+  // question server-side to decide whether the cancel counts at all.
+  const selfEngaged = gameDecided || opponentEngaged ? false : await hasEngaged(match.id, userId);
 
   const chat = (
     <CommentsSection
@@ -1405,6 +1410,7 @@ async function PairedView({
                 isPlayer1={isPlayer1}
                 opponentName={displayName}
                 opponentEngaged={opponentEngaged}
+                selfEngaged={selfEngaged}
                 gameDecided={gameDecided}
                 alreadyReportedConnection={alreadyReportedConnection}
                 lang={lang}
@@ -1445,6 +1451,7 @@ async function PairedView({
               isPlayer1={isPlayer1}
               opponentName={displayName}
               opponentEngaged={opponentEngaged}
+              selfEngaged={selfEngaged}
               gameDecided={gameDecided}
               alreadyReportedConnection={alreadyReportedConnection}
               lang={lang}
@@ -1461,6 +1468,7 @@ function MatchFooterActions({
   isPlayer1,
   opponentName,
   opponentEngaged,
+  selfEngaged,
   gameDecided,
   alreadyReportedConnection,
   lang,
@@ -1469,6 +1477,11 @@ function MatchFooterActions({
   isPlayer1: boolean;
   opponentName: string;
   opponentEngaged: boolean;
+  // Whether *you* have locked in, struck, or said something. Only meaningful
+  // when the opponent hasn't engaged: it decides which half of the no-show
+  // advice applies, and it is the same condition cancelMatch uses to decide
+  // whether the cancel is charged to you.
+  selfEngaged: boolean;
   gameDecided: boolean;
   alreadyReportedConnection: boolean;
   lang: Lang;
@@ -1487,10 +1500,15 @@ function MatchFooterActions({
                   en: "Your opponent already started this match, so leaving now counts as a surrender (a loss), not a free cancel.",
                   es: "Tu rival ya empezó esta partida, así que salir ahora cuenta como rendición (una derrota), no como cancelación gratis.",
                 })
-              : tr(lang, {
-                  en: "Your opponent hasn't shown up yet. Cancelling now is free.",
-                  es: "Tu rival aún no se presenta. Cancelar ahora es gratis.",
-                })}
+              : selfEngaged
+                ? tr(lang, {
+                    en: "Your opponent hasn't shown up. You've already locked in, so this cancel won't count against you — but you don't have to take it: if they never pick, the clock hands you the whole set and charges them a no-show.",
+                    es: "Tu rival no se ha presentado. Como ya elegiste, esta cancelación no contará en tu contra — pero no hace falta: si nunca elige, el reloj te da el set completo y le carga una ausencia.",
+                  })
+                : tr(lang, {
+                    en: "Your opponent hasn't shown up yet. Lock in your character first and wait — if they never pick, the clock gives you the set. Cancelling before you've picked still counts toward your cancel limit.",
+                    es: "Tu rival aún no se presenta. Elige tu personaje primero y espera — si nunca elige, el reloj te da el set. Cancelar antes de haber elegido sí cuenta para tu límite de cancelaciones.",
+                  })}
         </p>
         {(match.status === "PENDING_REPORT" || match.status === "REPORTED") && (
           <CancelOrSurrenderButton

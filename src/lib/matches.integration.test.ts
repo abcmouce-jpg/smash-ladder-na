@@ -974,6 +974,129 @@ describe("cancelMatch", () => {
     const updated = await prisma.ratingMatch.findUniqueOrThrow({ where: { id: match.id } });
     expect(updated.status).toBe(MatchStatus.CANCELLED);
   });
+
+  // The complaint this came from: a player cancelled several sets where the
+  // opponent never turned up, and the resulting cancelCount locked them out
+  // of self-declaring a wired connection. Showing up and then backing out
+  // because nobody else did is the one case the counter should not charge —
+  // waiting instead would have won them the set outright.
+  it("doesn't count the cancel when the canceller locked in and the opponent never did", async () => {
+    const shownUp = await createTestUser({ cancelCount: 4, gamesPlayed: 11 });
+    const ghost = await createTestUser();
+    const match = await prisma.ratingMatch.create({
+      data: {
+        player1Id: shownUp.id,
+        player2Id: ghost.id,
+        status: MatchStatus.PENDING_REPORT,
+        createdAt: PAST_GRACE_PERIOD,
+        expiresAt: new Date(),
+      },
+    });
+    await prisma.matchGame.create({
+      data: {
+        matchId: match.id,
+        gameNumber: 1,
+        actorAId: shownUp.id,
+        actorAStrikes: 0,
+        actorACharacter: "Isabelle",
+        actorBId: ghost.id,
+        actorBStrikes: 0,
+      },
+    });
+
+    await cancelMatch(shownUp.id, match.id);
+
+    const updated = await prisma.user.findUniqueOrThrow({ where: { id: shownUp.id } });
+    expect(updated.cancelCount).toBe(4);
+    expect(await prisma.ratingMatch.findUniqueOrThrow({ where: { id: match.id } })).toMatchObject({
+      status: MatchStatus.CANCELLED,
+    });
+  });
+
+  it("still counts the cancel when neither side did anything", async () => {
+    const canceller = await createTestUser({ cancelCount: 4, gamesPlayed: 11 });
+    const ghost = await createTestUser();
+    const match = await prisma.ratingMatch.create({
+      data: {
+        player1Id: canceller.id,
+        player2Id: ghost.id,
+        status: MatchStatus.PENDING_REPORT,
+        createdAt: PAST_GRACE_PERIOD,
+        expiresAt: new Date(),
+      },
+    });
+
+    await cancelMatch(canceller.id, match.id);
+
+    const updated = await prisma.user.findUniqueOrThrow({ where: { id: canceller.id } });
+    expect(updated.cancelCount).toBe(5);
+  });
+
+  // The uncounted branch returns early, so the suspend/warning path has to be
+  // skipped with it — otherwise a player at the threshold would be suspended
+  // on a cancel that never incremented anything.
+  it("doesn't suspend on an uncounted cancel even at the suspend threshold", async () => {
+    const shownUp = await createTestUser({ cancelCount: CANCEL_SUSPEND_MIN_CANCELS - 1, gamesPlayed: 0 });
+    const ghost = await createTestUser();
+    const match = await prisma.ratingMatch.create({
+      data: {
+        player1Id: shownUp.id,
+        player2Id: ghost.id,
+        status: MatchStatus.PENDING_REPORT,
+        createdAt: PAST_GRACE_PERIOD,
+        expiresAt: new Date(),
+      },
+    });
+    await prisma.matchGame.create({
+      data: {
+        matchId: match.id,
+        gameNumber: 1,
+        actorAId: ghost.id,
+        actorAStrikes: 0,
+        actorBId: shownUp.id,
+        actorBStrikes: 0,
+        actorBCharacter: "Villager",
+      },
+    });
+
+    await cancelMatch(shownUp.id, match.id);
+
+    const updated = await prisma.user.findUniqueOrThrow({ where: { id: shownUp.id } });
+    expect(updated.cancelCount).toBe(CANCEL_SUSPEND_MIN_CANCELS - 1);
+    expect(updated.status).toBe(UserStatus.ACTIVE);
+  });
+
+  // A wired claim is only cleared by cancels that actually counted.
+  it("keeps a wired claim through an uncounted cancel", async () => {
+    const shownUp = await createTestUser({ cancelCount: 4, gamesPlayed: 11, wiredConnection: true });
+    const ghost = await createTestUser();
+    const match = await prisma.ratingMatch.create({
+      data: {
+        player1Id: shownUp.id,
+        player2Id: ghost.id,
+        status: MatchStatus.PENDING_REPORT,
+        createdAt: PAST_GRACE_PERIOD,
+        expiresAt: new Date(),
+      },
+    });
+    await prisma.matchGame.create({
+      data: {
+        matchId: match.id,
+        gameNumber: 1,
+        actorAId: shownUp.id,
+        actorAStrikes: 1,
+        actorBId: ghost.id,
+        actorBStrikes: 0,
+        struckStages: ["Battlefield"],
+      },
+    });
+
+    await cancelMatch(shownUp.id, match.id);
+
+    const updated = await prisma.user.findUniqueOrThrow({ where: { id: shownUp.id } });
+    expect(updated.wiredConnection).toBe(true);
+    expect(updated.cancelCount).toBe(4);
+  });
 });
 
 describe("hasOpponentEngaged", () => {

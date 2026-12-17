@@ -176,7 +176,8 @@ export default async function RulesPage() {
         <Section title="Canceling a match">
           <p>
             The cancel button is free — no rating impact — but only while your opponent genuinely hasn&apos;t shown up
-            yet (no chat message, no character locked in, no stage strike, no room code entered). The moment
+            yet (no chat message, no character locked in, no stage strike). Setting the room code on its own
+            doesn&apos;t count &mdash; it takes a couple of seconds and proves nothing about sticking around. The moment
             they&apos;ve done any of that, the same button becomes
             <strong> Surrender</strong> instead: backing out from then on counts as an actual loss and moves your rating
             exactly like losing the set would. This is deliberate — it&apos;s what stops canceling from being a free way
@@ -185,15 +186,23 @@ export default async function RulesPage() {
             you&apos;re about to click.
           </p>
           <p>
-            A free cancel (opponent hasn&apos;t shown up) is still logged against the canceling player&apos;s account. A
-            high enough cancel rate triggers an automatic Discord warning, and canceling well beyond that suspends the
-            account for 24 hours — ranked play still works while suspended, but posting on Friendlies and filing new
-            conduct reports don&apos;t. Surrendering doesn&apos;t count toward this — it already costs rating, so
-            there&apos;s no separate penalty on top.
+            A free cancel is normally still logged against the canceling player&apos;s account, with one exception: if
+            you had already shown up — locked in a character, struck a stage, or said something in the match chat
+            — and your opponent never did, that cancel isn&apos;t counted at all. Showing up to a set nobody else
+            came to shouldn&apos;t cost you anything, and it can&apos;t be used to dodge: game 1 is a blind pick, so
+            locking in first tells you nothing about what your opponent chose. Note that you don&apos;t have to cancel
+            in that situation at all — if you&apos;ve locked in and they never do, the countdown hands you the
+            whole set and charges them a no-show, which is strictly better for you than cancelling.
+          </p>
+          <p>
+            Every other cancel is counted. A high enough cancel rate triggers an automatic Discord warning, and
+            canceling well beyond that suspends the account for 24 hours — ranked play still works while
+            suspended, but posting on Friendlies and filing new conduct reports don&apos;t. Surrendering doesn&apos;t
+            count toward this — it already costs rating, so there&apos;s no separate penalty on top.
           </p>
           <p>
             Cancelling a lot also affects a self-declared <strong>wired connection</strong> badge specifically, at a
-            lower bar than the warning/suspend thresholds above: once your cancels make up more than a quarter of your
+            lower bar than the warning/suspend thresholds above: once your counted cancels make up more than a quarter of your
             combined cancels-and-games-played (and you&apos;ve cancelled at least 3 times), the badge is cleared
             automatically and you can&apos;t re-declare it until that ratio drops back down. The reasoning is that too
             many cancels make a &quot;my connection is stable&quot; claim unreliable, not that cancelling itself is
