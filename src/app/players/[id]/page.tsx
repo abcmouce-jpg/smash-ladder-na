@@ -3,7 +3,6 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { SectionTabs } from "@/components/section-tabs";
-import { DeleteAccountButton } from "@/components/delete-account-button";
 import { BanIpButton, ModerationStatusForm } from "@/components/moderation-tools";
 import { auth } from "@/auth";
 import { getLang } from "@/lib/i18n";
@@ -12,7 +11,7 @@ import { isTwitchLive } from "@/lib/twitch-helix";
 import { getLiveYouTubeStreams } from "@/lib/youtube-oauth";
 import { isBlockedByMe } from "@/lib/blocks";
 import { listReportsForUser } from "@/lib/reports";
-import { banPlayerIpAction, blockUserAction, deleteAccountAction, moderateUserAction } from "../actions";
+import { banPlayerIpAction, blockUserAction, moderateUserAction } from "../actions";
 import { PlayerProfileHeader } from "./profile-header";
 import { ProfileOverviewSection } from "./profile-overview";
 import { ProfileCharactersSection } from "./profile-characters";
@@ -355,23 +354,6 @@ export default async function PlayerProfilePage({
               <BanIpButton action={banPlayerIpAction.bind(null, id, player.lastKnownIp)} ip={player.lastKnownIp} />
             </div>
           )}
-        </div>
-      )}
-
-      {isOwnProfile && (
-        <div className="mt-12 border-t border-border pt-6">
-          <h2 className="text-sm font-medium text-destructive">
-            {tr(lang, { en: "Danger zone", es: "Zona de peligro" })}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {tr(lang, {
-              en: "Deletes your username, avatar, and email. Match history stays, anonymized, so other players' win/loss records stay accurate.",
-              es: "Elimina tu nombre de usuario, avatar y correo electrónico. El historial de partidas se mantiene, anonimizado, para que los registros de victorias/derrotas de otros jugadores sigan siendo correctos.",
-            })}
-          </p>
-          <div className="mt-3">
-            <DeleteAccountButton action={deleteAccountAction} lang={lang} />
-          </div>
         </div>
       )}
     </main>

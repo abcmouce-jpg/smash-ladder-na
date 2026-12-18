@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Check, ChevronDown, Dices, ExternalLink, MapPin, Radio } from "lucide-react";
+import { Check, ChevronDown, Dices, ExternalLink, FlaskConical, MapPin, Radio } from "lucide-react";
 import type { MatchFeedEntry } from "@/lib/match-feed";
 import type { Lang } from "@/lib/i18n";
 import { CharacterIcon } from "@/components/character-icon";
@@ -13,6 +13,7 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { formatTrackRating } from "@/lib/rating-format";
 import { isRatingVisible } from "@/lib/rank-tier";
+import { displayRating, trackFor, type RatingTrack } from "@/lib/rating-track";
 import {
   STATUS_LABEL,
   STATUS_VARIANT,
@@ -57,6 +58,11 @@ export function SetRow({
   const unfinishedGame = getUnfinishedGame(entry);
   const hasGames = decidedGames.length > 0 || unfinishedGame !== null;
   const unstreamedInProgress = !entry.hasLiveStreamer && isSetLive(entry.status);
+  // Each side is rated on its own track — a set can be practice for one player
+  // and ranked for the other — so the number under each name comes from that
+  // side's track rather than the match's mode alone.
+  const player1Track = trackFor(entry.mode, entry.player1IsPracticing);
+  const player2Track = trackFor(entry.mode, entry.player2IsPracticing);
   // Only resolved VODs can be replayed; a captured stream whose broadcast is
   // still being written (or never archived) has no vodId yet.
   const vodStreams = (entry.streams ?? []).filter((s): s is MatchStreamSummary & { vodId: string } => s.vodId !== null);
@@ -90,7 +96,7 @@ export function SetRow({
             viewerIsModerator={viewerIsModerator}
             className="col-start-1 row-start-1"
             lang={lang}
-            randitto={entry.mode === "RANDITTO"}
+            track={player1Track}
           />
 
           <div className="col-start-2 row-span-2 row-start-1 flex shrink-0 flex-col items-center gap-1">
@@ -109,7 +115,7 @@ export function SetRow({
             viewerIsModerator={viewerIsModerator}
             className="col-start-1 row-start-2"
             lang={lang}
-            randitto={entry.mode === "RANDITTO"}
+            track={player2Track}
           />
         </div>
 
@@ -331,27 +337,29 @@ function Side({
   viewerIsModerator = false,
   className,
   lang,
-  randitto = false,
+  track,
 }: {
   player: FeedPlayer;
   align: "left" | "right";
   viewerIsModerator?: boolean;
   className?: string;
   lang: Lang;
-  /** Randitto reads off a different ladder and nobody picked their fighter. */
-  randitto?: boolean;
+  /** Which ladder this side of the set is rated on, and so which number to show. */
+  track: RatingTrack;
 }) {
   const isRight = align === "right";
+  // Randitto reads off a different ladder and nobody picked their fighter.
+  const randitto = track === "randitto";
   // A provisional player's rating isn't public (see isRatingVisible) — the
   // feed would otherwise be the easiest place to read a brand-new player's
   // number off. Moderators keep seeing it. The tier badge beside the name
   // already carries PROVISIONAL_LABEL for them, so the number line drops the
   // word rather than repeating it.
-  // Randitto has its own ladder and its own games count, so both the number
-  // and whether it is public yet come from that track rather than the 1v1 one.
-  const shownRating = randitto ? player.randittoRating : player.rating;
-  const shownGames = randitto ? player.randittoGamesPlayed : player.gamesPlayed;
-  const ratingVisible = isRatingVisible(shownGames, viewerIsModerator);
+  // The track decides both the number and whether it is public yet: practice
+  // sets move the practice rating, randitto its own, so gating either on the
+  // main ladder's set count would disclose the wrong number.
+  const shown = displayRating(player, track);
+  const ratingVisible = isRatingVisible(shown.gamesPlayed, viewerIsModerator);
   return (
     <div className={cn("flex min-w-0 flex-1 items-center gap-2", isRight && "sm:flex-row-reverse", className)}>
       {/* The fighter icon says "this is what they play". In randitto it was
@@ -382,8 +390,8 @@ function Side({
         <span className={cn("flex min-w-0 items-center gap-1", isRight && "sm:justify-end")}>
           <span className="min-w-0 truncate font-medium">{player.username}</span>
           <RankBadge
-            rating={shownRating}
-            gamesPlayed={shownGames}
+            rating={shown.rating}
+            gamesPlayed={shown.gamesPlayed}
             className={cn("px-1.5 py-0 text-[10px]", isRight && "sm:order-first")}
             lang={lang}
           />
@@ -391,8 +399,12 @@ function Side({
         <span
           className={cn("flex min-w-0 items-center gap-1 text-xs text-muted-foreground", isRight && "sm:justify-end")}
         >
-          {ratingVisible && (
-            <span className="tabular-nums">{formatTrackRating(shownRating, randitto ? "randitto" : "main")}</span>
+          {ratingVisible && <span className="tabular-nums">{formatTrackRating(shown.rating, track)}</span>}
+          {track === "practice" && (
+            <Badge variant="outline" className="flex shrink-0 items-center gap-1 px-1.5 py-0 text-[10px]">
+              <FlaskConical aria-hidden className="size-2.5" />
+              {tr(lang, { en: "Practice", es: "Práctica" })}
+            </Badge>
           )}
           {USES_REGIONS && player.region && (
             <span className="flex min-w-0 items-center gap-0.5">

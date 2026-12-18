@@ -214,7 +214,7 @@ export default async function PrivacyPage() {
         <section>
           <h2 className="text-sm font-medium text-foreground">Deleting your account</h2>
           <p className="mt-2">
-            From your profile page, you can delete your account at any time. This removes your username, avatar, and
+            From Settings → User, you can delete your account at any time. This removes your username, avatar, and
             email immediately. Match results stay on the ladder, anonymized — they involve other players&apos;
             legitimate win/loss records too, so we don&apos;t erase those, but nothing in them will be traceable back to
             you.
