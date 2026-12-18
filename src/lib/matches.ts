@@ -150,22 +150,29 @@ export function getRoomHostId(match: {
 // stage, or commenting — a real incident had an opponent set the code then
 // vanish, converting what should've been a free cancel into a ~100-point
 // surrender loss the moment the other side tried to back out.
-export async function hasOpponentEngaged(matchId: string, opponentId: string): Promise<boolean> {
+export async function hasEngaged(matchId: string, playerId: string): Promise<boolean> {
   const [comment, game] = await Promise.all([
-    prisma.matchComment.findFirst({ where: { matchId, authorId: opponentId } }),
+    prisma.matchComment.findFirst({ where: { matchId, authorId: playerId } }),
     prisma.matchGame.findFirst({ where: { matchId, gameNumber: 1 } }),
   ]);
   if (comment) return true;
   if (!game) return false;
 
-  const opponentIsActorA = game.actorAId === opponentId;
-  const opponentCharacterLocked = opponentIsActorA ? game.actorACharacter !== null : game.actorBCharacter !== null;
-  if (opponentCharacterLocked) return true;
+  const isActorA = game.actorAId === playerId;
+  const characterLocked = isActorA ? game.actorACharacter !== null : game.actorBCharacter !== null;
+  if (characterLocked) return true;
 
   // actorA always strikes first (see actorForStrike in lib/match-games.ts) —
   // struckStages.length past actorA's own strike count means actorB has
   // struck at least once.
-  return opponentIsActorA ? game.struckStages.length > 0 : game.struckStages.length > game.actorAStrikes;
+  return isActorA ? game.struckStages.length > 0 : game.struckStages.length > game.actorAStrikes;
+}
+
+// Same question asked about the other side, which is what every caller
+// outside cancelMatch wants — kept as its own name so those call sites still
+// read as the rule they are enforcing.
+export function hasOpponentEngaged(matchId: string, opponentId: string): Promise<boolean> {
+  return hasEngaged(matchId, opponentId);
 }
 
 // Either player can back out unilaterally while the set is still in
@@ -228,10 +235,35 @@ export async function cancelMatch(userId: string, matchId: string) {
     });
   }
 
+  // Reaching here already means the opponent never engaged — that is what
+  // the hasOpponentEngaged check above enforces. So the only thing left that
+  // separates "they never showed up" from "I am backing out of a set I could
+  // have played" is whether *this* player showed up: locking in a character,
+  // striking a stage, or saying something in the match chat.
+  //
+  // When they did and the opponent did not, charging them a cancel punishes
+  // the only side that turned up, and it does so twice over — cancelCount
+  // feeds the wired-connection trust check and the auto-suspend ratio alike.
+  // Waiting out CHARACTER_TIMEOUT_MS instead would have handed them the whole
+  // set and charged the opponent a no-show (autoResolveStaleCharacterPick),
+  // so cancelling here is already the worse outcome for them without us
+  // adding to it. It cannot be gamed into a dodge either: game 1 is a blind
+  // simultaneous pick (see pickGameCharacter), so locking in first reveals
+  // nothing about the opponent, and a player holding information they could
+  // dodge on is one whose opponent has engaged — which never gets this far.
+  const selfEngaged = await hasEngaged(matchId, userId);
+
   const [, updatedUser] = await prisma.$transaction([
     prisma.ratingMatch.update({ where: { id: matchId }, data: { status: MatchStatus.CANCELLED } }),
-    prisma.user.update({ where: { id: userId }, data: { cancelCount: { increment: 1 } } }),
+    prisma.user.update({
+      where: { id: userId },
+      data: selfEngaged ? {} : { cancelCount: { increment: 1 } },
+    }),
   ]);
+
+  // Nothing downstream can have changed, so skip the trust/warning/suspend
+  // machinery entirely rather than re-running it against an unchanged count.
+  if (selfEngaged) return;
 
   // A self-declared wired connection stops being credible once cancels
   // pile up — clear it rather than keep pairing others against a stale claim.
