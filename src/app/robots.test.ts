@@ -60,6 +60,18 @@ describe("robots.txt", () => {
     }
   });
 
+  // Same trade as the profiles, for the same measured reason: the week
+  // reports are 71.7% word-for-word identical to one another, so an AdSense
+  // review walking them reads one page 22 times. The trailing slash is what
+  // keeps the /reports index — a real page — out of the disallow.
+  it("keeps the ad crawlers out of the templated week reports", () => {
+    for (const crawler of AD_CRAWLERS) {
+      expect(disallowList(crawler), `${crawler} can still crawl week reports`).toContain("/reports/");
+      expect(disallowList(crawler), `${crawler} is blocked from the reports index`).not.toContain("/reports");
+    }
+    expect(disallowList("*"), 'the "*" group should still reach week reports').not.toContain("/reports/");
+  });
+
   // /lobby explains the ranked queue to a signed-out visitor, so it is a
   // page worth indexing; ads are still kept off it, which is a separate list.
   it("leaves /lobby crawlable", () => {
