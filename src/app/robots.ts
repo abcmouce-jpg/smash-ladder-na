@@ -70,7 +70,22 @@ const AD_CRAWLER_USER_AGENTS = ["AdsBot-Google", "AdsBot-Google-Mobile", "Mediap
 // a page AdsBot cannot fetch does not get targeted ads. That is a trade
 // worth making while the answer is still no on every page: revisit it after
 // an approval, not before.
-const AD_CRAWLER_NO_CRAWL_PATHS = [...NO_CRAWL_PATHS, "/players/"];
+//
+// The weekly reports are here for the same reason, added 2026-12-21. They
+// read as prose but they are a template: diffing the rendered text of
+// /reports/2026-12-07 against /reports/2026-11-30 word by word gives 352 of
+// 488 tokens identical in the same order — 71.7% of the longer page — and the
+// 22 that were in the sitemap all came in between 328 and 338 words but one.
+// An AdSense review walking them reads one page 22 times over. The trailing
+// slash matters: "/reports/" leaves the /reports index itself crawlable, and
+// the index is a real page that links to every week.
+//
+// As with the profiles, the "*" group is deliberately untouched — the reports
+// stay in Search, stay linked from the index, and stay indexed if they
+// already are. Also as with the profiles, the cost is deferred: a report
+// AdsBot cannot fetch gets untargeted ads once the site is approved. Revisit
+// after an approval, not before.
+const AD_CRAWLER_NO_CRAWL_PATHS = [...NO_CRAWL_PATHS, "/players/", "/reports/"];
 
 export default function robots(): MetadataRoute.Robots {
   return {

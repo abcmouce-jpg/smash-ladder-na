@@ -3,7 +3,6 @@ import { prisma } from "@/lib/db";
 import { siteOrigin } from "@/lib/site-url";
 import { PUBLISHES_SPANISH, HAS_KOFI, HAS_COMMUNITY_GUIDES } from "@/lib/site";
 import { characterPageTarget, characterSlug, type SmashCharacter } from "@/lib/characters";
-import { weekIdFor, weeksWithSets } from "@/lib/weekly-report";
 import { PUBLISHABLE_GUIDE_CHARS } from "@/lib/character-guides";
 
 // Profiles are deliberately NOT listed. They are templated stat pages — a
@@ -35,8 +34,25 @@ import { PUBLISHABLE_GUIDE_CHARS } from "@/lib/character-guides";
  */
 async function characterEntries(siteUrl: string): Promise<MetadataRoute.Sitemap> {
   if (!HAS_COMMUNITY_GUIDES) return [];
+  // Downvoted write-ups are excluded, not just hidden ones. A guide the
+  // community voted below zero is one they rejected; counting its length
+  // toward PUBLISHABLE_GUIDE_CHARS lets rejected text be the reason a page
+  // gets advertised to a crawler.
+  //
+  // Replayed against production on 2026-12-21, this drops exactly one page of
+  // the 24: Ganondorf, whose only guide sat at -6, ran 471 characters, and so
+  // cleared the 400-char line by itself — its visible half trails off into
+  // keyboard mash. Samus was the other candidate and survives, which is worth
+  // recording because it is not obvious: its own guides are -15 (87 chars),
+  // -14 (14 chars) and +4 (307 chars), which is 307 on its own, but the sum
+  // here is per echo group and Dark Samus contributes a 233-char guide at 0,
+  // so the group clears the line at 540 on two guides nobody voted down. The
+  // other 22 were never carried by their downvoted half.
+  //
+  // The guides themselves still render on /characters and on the fighter's
+  // page — this is about what gets advertised, not what exists.
   const written = await prisma.characterGuide.findMany({
-    where: { hiddenAt: null },
+    where: { hiddenAt: null, score: { gte: 0 } },
     select: { character: true, updatedAt: true, content: true },
   });
   // characterPageTarget is what /characters/[name] serves, so this advertises
@@ -66,30 +82,23 @@ async function characterEntries(siteUrl: string): Promise<MetadataRoute.Sitemap>
     }));
 }
 
-/**
- * The weekly reports, newest first.
- *
- * These are generated pages, like the profiles the comment at the top of this
- * file refuses to list — but a week report is a few hundred words of prose
- * over four tables of numbers that exist nowhere else, and there is one per
- * week rather than one per account. Half a year of them is 26 URLs, not
- * 5,900. The week still running is left out: it would change under the
- * crawler every day and read as a different page each time.
- */
-async function reportEntries(siteUrl: string): Promise<MetadataRoute.Sitemap> {
-  const current = weekIdFor(new Date());
-  const weeks = await weeksWithSets(REPORT_WEEKS_LISTED + 1);
-  return weeks
-    .filter((week) => week.id !== current)
-    .slice(0, REPORT_WEEKS_LISTED)
-    .map((week) => ({
-      url: `${siteUrl}/reports/${week.id}`,
-      changeFrequency: "yearly" as const,
-      priority: 0.5,
-    }));
-}
-
-const REPORT_WEEKS_LISTED = 26;
+// The individual weekly reports used to be listed here, defended on the
+// grounds that a week report is "a few hundred words of prose over four
+// tables of numbers that exist nowhere else" and that one per week is not
+// one per account. The first half of that turned out to be false. Measured
+// 2026-12-21 by diffing the rendered text of /reports/2026-12-07 against
+// /reports/2026-11-30 word by word: 352 of 488 tokens are identical in the
+// same order, 71.7% of the longer page, and the 22 reports then in this file
+// all landed between 328 and 338 words but one. The prose is a template; only
+// the numbers and names change. That is the same "auto-generated page" shape
+// as the profiles above, and it was 22 of the 63 URLs this file advertised —
+// 35% of what an AdSense review was being invited to read, after the profiles
+// had already been pulled for the identical reason.
+//
+// The index at /reports stays listed, the individual weeks stay linked from
+// it, stay crawlable for Search, and stay indexed if they already are. Only
+// the invitation goes away. Restore reportEntries from git history along with
+// weekIdFor/weeksWithSets if the trade ever looks wrong.
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Resolved per request rather than hardcoded: a sitemap that names a
@@ -107,7 +116,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/leaderboard`, lastModified: now, changeFrequency: "daily", priority: 0.9 },
     { url: `${SITE_URL}/stats`, lastModified: now, changeFrequency: "daily", priority: 0.7 },
     { url: `${SITE_URL}/reports`, lastModified: now, changeFrequency: "weekly", priority: 0.7 },
-    ...(await reportEntries(SITE_URL)),
     { url: `${SITE_URL}/friendlies`, lastModified: now, changeFrequency: "hourly", priority: 0.5 },
     { url: `${SITE_URL}/tournaments`, lastModified: now, changeFrequency: "weekly", priority: 0.7 },
     { url: `${SITE_URL}/live`, lastModified: now, changeFrequency: "hourly", priority: 0.6 },
