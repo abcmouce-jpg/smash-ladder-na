@@ -8,7 +8,7 @@ import { regionReachAllows, regionReachFilter } from "@/lib/regions";
 import { blockPairKey, getAllBlockedPairKeys, getBlockedEitherWayIds } from "@/lib/blocks";
 import { queueGames, queueRating } from "@/lib/rating-track";
 import { MAX_REMATCH_COOLDOWN_HOURS, rematchCooldownAllows } from "@/lib/rematch-cooldown";
-import { MATCH_TTL_MS, getMatchGames } from "@/lib/match-games";
+import { MATCH_TTL_MS, extendGameOnePickWindowForSetup, getMatchGames } from "@/lib/match-games";
 import { notifyMatchFoundToUsers, notifyQueueOpportunitySubscribers } from "@/lib/push-server";
 import {
   ratingGapAllows,
@@ -1184,4 +1184,9 @@ export async function setMatchRoomCode(userId: string, matchId: string, roomCode
     where: { id: matchId },
     data: { roomCode, roomCodeSetById: userId },
   });
+  // The code arriving IS the end of the setup wait, and that wait was being
+  // billed to game 1's shared blind-pick clock — see
+  // extendGameOnePickWindowForSetup. Runs after the write so the other side
+  // can't be forfeited for the time they spent waiting on this.
+  await extendGameOnePickWindowForSetup(matchId);
 }
