@@ -19,7 +19,11 @@ import {
   CHARACTER_TIMEOUT_MS,
   REPORT_TIMEOUT_MS,
   STRIKE_TIMEOUT_MS,
+  extendGameOnePickWindowForSetup,
 } from "@/lib/match-games";
+import { postMatchComment } from "@/lib/match-comments";
+import { setMatchRoomCode } from "@/lib/lobby";
+import { getRoomHostId } from "@/lib/matches";
 import { GAME_ONE_STAGES, COUNTERPICK_STAGES } from "@/lib/stages";
 
 async function createMatch(p1: string, p2: string) {
@@ -148,6 +152,173 @@ describe("auto-forfeit for a stale character pick", () => {
 
     const games = await getMatchGames(match.id);
     expect(games.find((g) => g.gameNumber === 1)?.winnerId).toBeNull();
+  });
+});
+
+// Setting up the arena used to be billed to game 1's shared blind-pick clock,
+// which could forfeit a whole set to a player who was present the entire time
+// (see extendGameOnePickWindowForSetup).
+describe("game 1's pick window re-opens while the pair is still setting up", () => {
+  // The reported case, end to end: the opponent locks in early, the host spends
+  // nearly the whole window creating the arena, and pastes the ID into match
+  // chat with seconds to spare. Before the fix the set was forfeited moments
+  // later; now the ID landing buys a full window.
+  it("survives the arena ID arriving seconds before the deadline", async () => {
+    const p1 = await createTestUser();
+    const p2 = await createTestUser();
+    const match = await createMatch(p1.id, p2.id);
+    await startFirstGame(p1.id, match.id);
+    const game = await getCurrentGame(match.id);
+    if (!game) throw new Error("expected game 1 to exist");
+
+    // p1 locked in and is hosting; p2 is waiting on the ID and hasn't picked.
+    await pickGameCharacter(p1.id, match.id, 1, "Mario");
+    await prisma.matchGame.update({
+      where: { id: game.id },
+      data: { characterPickDeadline: new Date(Date.now() + 5 * 1000) },
+    });
+
+    await postMatchComment(p1.id, match.id, "HX3K9");
+
+    const extended = await prisma.matchGame.findUniqueOrThrow({ where: { id: game.id } });
+    expect(extended.characterPickDeadline.getTime()).toBeGreaterThan(Date.now() + CHARACTER_TIMEOUT_MS - 5 * 1000);
+
+    // And the forfeit that used to land here doesn't.
+    const games = await getMatchGames(match.id);
+    expect(games.find((g) => g.gameNumber === 1)?.winnerId).toBeNull();
+    const stillOpen = await prisma.ratingMatch.findUniqueOrThrow({ where: { id: match.id } });
+    expect(stillOpen.reportedWinnerId).toBeNull();
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: p2.id } })).noShowCount).toBe(0);
+  });
+
+  it("re-opens the window when the host enters the room code instead", async () => {
+    const p1 = await createTestUser();
+    const p2 = await createTestUser();
+    const match = await createMatch(p1.id, p2.id);
+    await startFirstGame(p1.id, match.id);
+    const game = await getCurrentGame(match.id);
+    if (!game) throw new Error("expected game 1 to exist");
+    await prisma.matchGame.update({
+      where: { id: game.id },
+      data: { characterPickDeadline: new Date(Date.now() + 5 * 1000) },
+    });
+
+    await setMatchRoomCode(getRoomHostId(match), match.id, "HX3K9");
+
+    const extended = await prisma.matchGame.findUniqueOrThrow({ where: { id: game.id } });
+    expect(extended.characterPickDeadline.getTime()).toBeGreaterThan(Date.now() + CHARACTER_TIMEOUT_MS - 5 * 1000);
+  });
+
+  // Extension only — it must never be able to bring a forfeit forward.
+  it("leaves a deadline that's already further out alone", async () => {
+    const p1 = await createTestUser();
+    const p2 = await createTestUser();
+    const match = await createMatch(p1.id, p2.id);
+    await startFirstGame(p1.id, match.id);
+    const game = await getCurrentGame(match.id);
+    if (!game) throw new Error("expected game 1 to exist");
+    const far = new Date(Date.now() + 10 * CHARACTER_TIMEOUT_MS);
+    await prisma.matchGame.update({ where: { id: game.id }, data: { characterPickDeadline: far } });
+
+    await postMatchComment(p1.id, match.id, "gl hf");
+
+    const after = await prisma.matchGame.findUniqueOrThrow({ where: { id: game.id } });
+    expect(after.characterPickDeadline.getTime()).toBe(far.getTime());
+  });
+
+  // Once both are locked in the pick clock is moot and the strike clock has
+  // taken over, so chat mustn't quietly hand a stalling striker more time.
+  it("does nothing once both players have locked in", async () => {
+    const p1 = await createTestUser();
+    const p2 = await createTestUser();
+    const match = await createMatch(p1.id, p2.id);
+    await startFirstGame(p1.id, match.id);
+    const game = await getCurrentGame(match.id);
+    if (!game) throw new Error("expected game 1 to exist");
+    await pickGameCharacter(game.actorAId, match.id, 1, "Mario");
+    await pickGameCharacter(game.actorBId, match.id, 1, "Luigi");
+    const before = await prisma.matchGame.findUniqueOrThrow({ where: { id: game.id } });
+
+    await postMatchComment(p1.id, match.id, "ok ready");
+
+    const after = await prisma.matchGame.findUniqueOrThrow({ where: { id: game.id } });
+    expect(after.characterPickDeadline.getTime()).toBe(before.characterPickDeadline.getTime());
+  });
+
+  it("leaves games 2+ alone — only game 1 pays for the arena setup", async () => {
+    const p1 = await createTestUser();
+    const p2 = await createTestUser();
+    const match = await createMatch(p1.id, p2.id);
+    await startFirstGame(p1.id, match.id);
+    const one = await getCurrentGame(match.id);
+    if (!one) throw new Error("expected game 1 to exist");
+    await pickGameCharacter(one.actorAId, match.id, 1, "Mario");
+    await pickGameCharacter(one.actorBId, match.id, 1, "Luigi");
+    await prisma.matchGame.update({ where: { id: one.id }, data: { winnerId: p1.id, finalStage: "Battlefield" } });
+    const two = await prisma.matchGame.create({
+      data: {
+        matchId: match.id,
+        gameNumber: 2,
+        actorAId: p1.id,
+        actorAStrikes: 1,
+        actorBId: p2.id,
+        actorBStrikes: 2,
+        stagesRemaining: [...COUNTERPICK_STAGES],
+        characterPickDeadline: new Date(Date.now() + 5 * 1000),
+      },
+    });
+
+    await postMatchComment(p1.id, match.id, "HX3K9");
+
+    const after = await prisma.matchGame.findUniqueOrThrow({ where: { id: two.id } });
+    expect(after.characterPickDeadline.getTime()).toBe(two.characterPickDeadline.getTime());
+  });
+
+  // The point is to stop billing setup time to the picker, not to switch the
+  // AFK forfeit off: a pair that says nothing still runs out.
+  it("still forfeits a pair that goes quiet", async () => {
+    const p1 = await createTestUser();
+    const p2 = await createTestUser();
+    const match = await createMatch(p1.id, p2.id);
+    await startFirstGame(p1.id, match.id);
+    const game = await getCurrentGame(match.id);
+    if (!game) throw new Error("expected game 1 to exist");
+    await pickGameCharacter(p1.id, match.id, 1, "Mario");
+    await prisma.matchGame.update({
+      where: { id: game.id },
+      data: { characterPickDeadline: new Date(Date.now() - 1000) },
+    });
+
+    // No chat, no room code — nothing re-opened the window.
+    await getMatchGames(match.id);
+
+    const resolved = await prisma.ratingMatch.findUniqueOrThrow({ where: { id: match.id } });
+    expect(resolved.reportedWinnerId).toBe(p1.id);
+  });
+
+  // Resolution is lazy — it only runs on the next read — so a deadline can sit
+  // expired for a moment before anything acts on it. An ID landing in that gap
+  // is the same unfairness as one landing just before it, so it still counts.
+  // A set already resolved is untouchable either way: the filter requires an
+  // unfinished game.
+  it("still re-opens a window that has just expired but not yet resolved", async () => {
+    const p1 = await createTestUser();
+    const p2 = await createTestUser();
+    const match = await createMatch(p1.id, p2.id);
+    await startFirstGame(p1.id, match.id);
+    const game = await getCurrentGame(match.id);
+    if (!game) throw new Error("expected game 1 to exist");
+    await pickGameCharacter(p1.id, match.id, 1, "Mario");
+    await prisma.matchGame.update({
+      where: { id: game.id },
+      data: { characterPickDeadline: new Date(Date.now() - 2000) },
+    });
+
+    await extendGameOnePickWindowForSetup(match.id);
+
+    const games = await getMatchGames(match.id);
+    expect(games.find((g) => g.gameNumber === 1)?.winnerId).toBeNull();
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: p2.id } })).noShowCount).toBe(0);
   });
 });
 

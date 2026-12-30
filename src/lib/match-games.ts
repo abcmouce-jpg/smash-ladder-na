@@ -467,6 +467,54 @@ export async function startFirstGame(userId: string, matchId: string) {
   });
 }
 
+// Re-opens game 1's blind-pick window when the pair is visibly still setting
+// the match up.
+//
+// The game-1 clock is opened by whichever side presses "Start Game 1", which in
+// practice lands seconds after pairing — before the host has even created the
+// arena. Every minute then spent waiting for the room code came straight out of
+// the one shared pick window, because a game-1 lock-in never restarts it (see
+// CHARACTER_TIMEOUT_MS and pickGameCharacter). A player sitting right there
+// watching chat for the ID could therefore be forfeited the WHOLE SET moments
+// after it finally arrived: in the report that prompted this, the host posted
+// the ID 14 seconds before the deadline and the set was handed to them 16
+// seconds later, costing the other side ~32 rating and a 15-minute queue
+// cooldown for a match they were present for the entire time.
+//
+// So any sign that the two of them are still getting into the arena — the host
+// entering the room code, or either player saying anything in match chat —
+// starts a full window over from that moment. Setup time is no longer charged
+// to the picker.
+//
+// Three deliberate limits:
+//   * Extension only, never a shortening — a deadline already further out than
+//     a fresh window is left alone, so this can only ever give a player MORE
+//     time, and no call can bring a forfeit forward.
+//   * Game 1 only. Later games are picked inside an arena that already exists,
+//     and their timeout costs a character rather than the set.
+//   * It does not disable the timeout. A pair that goes quiet for good still
+//     hits this window, and MATCH_TTL_MS backstops the match either way. The
+//     only thing a chatty pair can do is keep postponing the forfeit, which is
+//     exactly the case where nobody is actually AFK.
+//
+// Randitto games are skipped for free: randittoSeats writes finalStage at
+// creation, so they never match the filter below (nor does a game that has
+// reached the strike phase, which runs on STRIKE_TIMEOUT_MS instead).
+export async function extendGameOnePickWindowForSetup(matchId: string) {
+  const deadline = new Date(Date.now() + CHARACTER_TIMEOUT_MS);
+  await prisma.matchGame.updateMany({
+    where: {
+      matchId,
+      gameNumber: 1,
+      winnerId: null,
+      finalStage: null,
+      characterPickDeadline: { lt: deadline },
+      OR: [{ actorACharacter: null }, { actorBCharacter: null }],
+    },
+    data: { characterPickDeadline: deadline },
+  });
+}
+
 // Who strikes next, or null once the strike phase is done and it's time to pick.
 function actorForStrike(game: {
   actorAId: string;

@@ -5,6 +5,7 @@ import type { UserRole } from "@/generated/prisma/enums";
 import { translateText } from "@/lib/translate";
 import type { Lang } from "@/lib/i18n";
 import { LocalizedError } from "@/lib/localized-error";
+import { extendGameOnePickWindowForSetup } from "@/lib/match-games";
 
 export async function listMatchComments(userId: string, matchId: string) {
   const match = await prisma.ratingMatch.findUnique({
@@ -105,6 +106,13 @@ export async function postMatchComment(userId: string, matchId: string, body: st
   }
 
   await prisma.matchComment.create({ data: { matchId, authorId: userId, body: trimmed } });
+  // Most pairs that don't use the room-code field paste the arena ID in here
+  // instead, and either way a participant talking is proof the match is still
+  // being set up rather than abandoned — so it re-opens game 1's blind-pick
+  // window (see extendGameOnePickWindowForSetup). Participants only: a mod
+  // dropping into the thread via postMatchCommentAsMod says nothing about
+  // whether the players are at their consoles.
+  await extendGameOnePickWindowForSetup(matchId);
 }
 
 const TYPING_TIMEOUT_MS = 4_000;
