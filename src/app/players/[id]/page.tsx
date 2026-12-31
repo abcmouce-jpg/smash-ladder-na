@@ -353,6 +353,22 @@ export default async function PlayerProfilePage({
             <ModerationStatusForm action={moderateUserAction.bind(null, id)} currentStatus={player.status} />
           </div>
 
+          {(player.lastGeoCountry || player.lastGeoRegion) && (
+            <div className="mt-4 text-xs text-muted-foreground">
+              <p>
+                Declared region: {player.region ?? "none"} · Last seen from:{" "}
+                {player.lastGeoRegion ?? player.lastGeoCountry ?? "unknown"}
+                {player.lastGeoCountry && player.lastGeoRegion ? ` (${player.lastGeoCountry})` : ""}
+              </p>
+              {player.region && player.lastGeoRegion && player.region !== player.lastGeoRegion && (
+                <p className="text-destructive">
+                  Declared region does not match where this account last signed in from. A VPN, a phone on
+                  cellular or a trip all cause this too — it is a reason to look, not a verdict.
+                </p>
+              )}
+            </div>
+          )}
+
           {player.lastKnownIp && (
             <div className="mt-4">
               <IpBanButton

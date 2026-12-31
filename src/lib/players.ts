@@ -127,6 +127,8 @@ export async function getPlayerProfile(userId: string, viewerIsModerator = false
       status: true,
       suspendedUntil: true,
       lastKnownIp: true, // blanked below for a non-mod viewer
+      lastGeoCountry: true, // blanked below for a non-mod viewer, same as lastKnownIp
+      lastGeoRegion: true, // blanked below for a non-mod viewer, same as lastKnownIp
       _count: { select: { connectionReportsReceived: true } },
     },
   });
@@ -158,6 +160,8 @@ export async function getPlayerProfile(userId: string, viewerIsModerator = false
     // into a client component away from being published in the RSC payload.
     // Same treatment discordUsername above already gets.
     lastKnownIp: viewerIsModerator ? player.lastKnownIp : null,
+    lastGeoCountry: viewerIsModerator ? player.lastGeoCountry : null,
+    lastGeoRegion: viewerIsModerator ? player.lastGeoRegion : null,
     status,
     isSupporter: isEffectiveSupporter(player),
     isGoldSupporter: isEffectiveGoldSupporter(player),

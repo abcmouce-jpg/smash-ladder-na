@@ -200,6 +200,15 @@ model User {
   misconductScore            Int             @default(0) // bumped only when a mod actions a ConductReport, not on filing
   suspendedUntil             DateTime? // set only for a timed SUSPENDED; null means indefinite (or n/a if not suspended). Past-due is lazily lifted back to ACTIVE on next access.
   lastKnownIp                String? // captured from x-forwarded-for at sign-in — lets a mod banning an account also ban the IP it was last seen using (see BannedIp)
+  // Where Vercel's edge said this player actually was, recorded on EVERY
+  // sign-in — unlike `region` below, which they declare themselves and which
+  // geo only ever pre-fills once at account creation. Kept as a separate
+  // field rather than correcting `region` because a self-declared region is
+  // a statement about where someone plays from and a VPN, a phone on
+  // cellular or a trip all move the IP without making the declaration a lie.
+  // Mods compare the two on the profile; nothing in matchmaking reads these.
+  lastGeoCountry             String? // ISO 3166-1 alpha-2 from x-vercel-ip-country, null off Vercel
+  lastGeoRegion              String? // the MatchRegion that geo maps to, null when the country has no mapping
   lastSignInAt               DateTime? // set only in auth.ts's signIn callback — unlike updatedAt (bumped by any write: rating changes, admin backfills, etc.), this is the one field that only ever reflects an actual sign-in, so it's what "Active in last 24h" on the admin overview keys off of
   mainCharacter              String? // auto-computed from real play by recomputeCharacterUsage — powers the character-filtered leaderboard and /characters index; display elsewhere reads live usage instead (see getCharacterUsage)
   secondaryCharacters        String[]        @default([]) // same source as mainCharacter
