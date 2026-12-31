@@ -174,12 +174,25 @@ const {
       // until they find Lobby's settings (see region-setup-banner.tsx for
       // why this matters: most early sign-ups never came back to set it).
       // Never touches an existing account's region.
-      const defaultRegion = existing
-        ? null
-        : defaultRegionFromGeoHeaders(
-            requestHeaders.get("x-vercel-ip-country"),
-            requestHeaders.get("x-vercel-ip-country-region"),
-          );
+      // Read on every sign-in, not just a new account's: this is the record
+      // of where the player actually connected from, which is what makes a
+      // declared region checkable at all. Staff were asking for an "IP
+      // tracker" to catch players declaring a region on the wrong continent;
+      // Vercel's edge has been sending the answer on every request all
+      // along, and we were only ever looking at it once.
+      const geoCountry = requestHeaders.get("x-vercel-ip-country");
+      const geoRegion = defaultRegionFromGeoHeaders(
+        geoCountry,
+        requestHeaders.get("x-vercel-ip-country-region"),
+      );
+
+      // Still only pre-fills a brand-new account's own region, so a player
+      // can join the queue immediately instead of being silently stuck until
+      // they find Lobby's settings (see region-setup-banner.tsx for why this
+      // matters). Never touches an existing account's declared region —
+      // recording where they were is not the same as overruling where they
+      // say they play.
+      const defaultRegion = existing ? null : geoRegion;
 
       // global_name is Discord's user-chosen display name, while username is
       // the actual handle (e.g. "foxmain_east"). The profile shows the handle,
@@ -201,6 +214,8 @@ const {
           ...(isAnonymized ? {} : { avatarUrl: discordProfile.image_url }),
           lastKnownIp: ip ?? undefined,
           lastSignInAt: new Date(),
+          lastGeoCountry: geoCountry ?? undefined,
+          lastGeoRegion: geoRegion ?? undefined,
         },
         create: {
           discordId: discordProfile.id,
@@ -213,6 +228,8 @@ const {
           referredById,
           signupSource,
           region: defaultRegion ?? undefined,
+          lastGeoCountry: geoCountry ?? undefined,
+          lastGeoRegion: geoRegion ?? undefined,
         },
       });
 
