@@ -84,12 +84,17 @@ export function ModerationStatusForm({
 
 type BanIpState = { error: string | null; message: string | null };
 
-export function BanIpButton({
+// Renders as either half of the IP ban pair depending on `banned`; the page
+// binds the matching action. One component rather than two so the confirm
+// wording, the pending state and the result line cannot drift apart.
+export function IpBanButton({
   action,
   ip,
+  banned,
 }: {
   action: (prevState: BanIpState, formData: FormData) => Promise<BanIpState>;
   ip: string;
+  banned: boolean;
 }) {
   const [state, formAction, isPending] = useActionState(action, { error: null, message: null });
   const [confirm, confirmDialog] = useConfirm();
@@ -109,7 +114,10 @@ export function BanIpButton({
           // out a SyntheticEvent's currentTarget once the synchronous handler
           // dispatch finishes, and confirm() resolves asynchronously.
           const form = e.currentTarget;
-          confirm(`Ban IP ${ip}? This blocks sign-in from this address, not just this account.`).then((ok) => {
+          const prompt = banned
+            ? `Unban IP ${ip}? Sign-in from this address will be allowed again.`
+            : `Ban IP ${ip}? This blocks sign-in from this address, not just this account.`;
+          confirm(prompt).then((ok) => {
             if (ok) {
               confirmReadyRef.current = true;
               form.requestSubmit();
@@ -117,8 +125,8 @@ export function BanIpButton({
           });
         }}
       >
-        <Button type="submit" size="sm" variant="destructive" disabled={isPending}>
-          Ban last known IP ({ip})
+        <Button type="submit" size="sm" variant={banned ? "outline" : "destructive"} disabled={isPending}>
+          {banned ? `Unban IP (${ip})` : `Ban last known IP (${ip})`}
         </Button>
       </form>
       {state.error && <p className="text-xs text-destructive">{state.error}</p>}

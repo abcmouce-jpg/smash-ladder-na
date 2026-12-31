@@ -8,7 +8,7 @@ import { blockUser } from "@/lib/blocks";
 import { adminCorrectOldMatchResult, adminOverrideMatchResult, requestResultCorrection } from "@/lib/matches";
 import { adminCancelMatch, adminUndoOldMatch } from "@/lib/disputes";
 import { moderateUserDirectly } from "@/lib/reports";
-import { banIp } from "@/lib/ip-bans";
+import { banIp, unbanIp } from "@/lib/ip-bans";
 import { listMatchComments, listMatchCommentsAsMod } from "@/lib/match-comments";
 import { errorMessage, LocalizedError } from "@/lib/localized-error";
 
@@ -138,6 +138,36 @@ export async function banPlayerIpAction(
     return { error: errorMessage(err, await getLang()), message: null };
   }
   return { error: null, message: `Banned ${ip}.` };
+}
+
+// The other half of banPlayerIpAction. An IP ban is the one moderation action
+// that had no way back: the account ban could be lifted from the status form
+// above, but the address stayed in BannedIp and auth.ts's signIn callback kept
+// turning the player away, so an account restored to ACTIVE still could not
+// sign in. unbanIp has existed in lib/ip-bans.ts since the feature shipped and
+// was simply never wired to anything.
+//
+// Deliberately mod-gated like the ban, and deliberately not automatic when a
+// ban is lifted: the two are separate judgements. A shared address (a campus,
+// a household) can be worth keeping blocked after one account is forgiven, and
+// the reverse — lifting the address block while the account stays banned — is
+// how you let a wrongly-caught housemate back in.
+export async function unbanPlayerIpAction(
+  targetUserId: string,
+  ip: string,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- required by useActionState's call signature
+  _prevState: BanIpState,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- required by useActionState's call signature
+  _formData: FormData,
+): Promise<BanIpState> {
+  await requireModerator();
+  try {
+    await unbanIp(ip);
+  } catch (err) {
+    return { error: errorMessage(err, await getLang()), message: null };
+  }
+  revalidatePath(`/players/${targetUserId}`);
+  return { error: null, message: `Unbanned ${ip}.` };
 }
 
 export type AdminOverrideState = { error: string | null };
