@@ -3,15 +3,16 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { SectionTabs } from "@/components/section-tabs";
-import { BanIpButton, ModerationStatusForm } from "@/components/moderation-tools";
+import { IpBanButton, ModerationStatusForm } from "@/components/moderation-tools";
 import { auth } from "@/auth";
 import { getLang } from "@/lib/i18n";
 import { getCharacterUsage, getCurrentMatchForUser, getHeadToHead, getPlayerProfile } from "@/lib/players";
 import { isTwitchLive } from "@/lib/twitch-helix";
 import { getLiveYouTubeStreams } from "@/lib/youtube-oauth";
 import { isBlockedByMe } from "@/lib/blocks";
+import { isIpBanned } from "@/lib/ip-bans";
 import { listReportsForUser } from "@/lib/reports";
-import { banPlayerIpAction, blockUserAction, moderateUserAction } from "../actions";
+import { banPlayerIpAction, blockUserAction, moderateUserAction, unbanPlayerIpAction } from "../actions";
 import { PlayerProfileHeader } from "./profile-header";
 import { ProfileOverviewSection } from "./profile-overview";
 import { ProfileCharactersSection } from "./profile-characters";
@@ -199,6 +200,9 @@ export default async function PlayerProfilePage({
     VALID_TABS.includes((tabParam ?? "") as ProfileTab) && tabParam ? (tabParam as ProfileTab) : "overview";
 
   const player = await getPlayerProfile(id, isModerator);
+  // Only a mod ever sees the button this feeds, and lastKnownIp is only
+  // populated for them, so this costs a query on mod page views alone.
+  const ipBanned = isModerator && player?.lastKnownIp ? await isIpBanned(player.lastKnownIp) : false;
   if (!player) notFound();
 
   const [characterUsage, currentMatch, blocked, headToHead] = await Promise.all([
@@ -351,7 +355,11 @@ export default async function PlayerProfilePage({
 
           {player.lastKnownIp && (
             <div className="mt-4">
-              <BanIpButton action={banPlayerIpAction.bind(null, id, player.lastKnownIp)} ip={player.lastKnownIp} />
+              <IpBanButton
+                action={(ipBanned ? unbanPlayerIpAction : banPlayerIpAction).bind(null, id, player.lastKnownIp)}
+                ip={player.lastKnownIp}
+                banned={ipBanned}
+              />
             </div>
           )}
         </div>
